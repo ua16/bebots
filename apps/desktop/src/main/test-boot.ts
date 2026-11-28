@@ -208,7 +208,6 @@ export async function createBot(app: BootedApp, name: string): Promise<{ id: str
   return res.body as { id: string };
 }
 
-/** Multipart upload against `/api/v1/conversations/:id/attachments`. */
 export async function uploadAttachment(
   app: BootedApp,
   conversationId: string,

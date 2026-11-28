@@ -177,8 +177,6 @@ describe("user journey over the live HTTP API", () => {
     const conv = conversation.body as { id: string; participants: string[] };
     expect(conv.participants).toContain(bot.id);
 
-    // Stage a file on Send: multipart upload, then post text+attachments so the
-    // bot prompt gets a receivedFiles footnote and history keeps a marker chip.
     const notesBytes = new TextEncoder().encode("standup notes for review");
     const uploadRes = await uploadAttachment(app, conv.id, "notes.txt", notesBytes);
     expect(uploadRes.status).toBe(201);
