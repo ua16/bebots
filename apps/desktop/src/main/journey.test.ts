@@ -9,14 +9,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RuntimeEvent } from "@bebots/application";
-import {
-  api,
-  bootTestApp,
-  createBot,
-  reboot,
-  uploadAttachment,
-  type BootedApp,
-} from "./test-boot";
+import { api, bootTestApp, createBot, reboot, uploadAttachment, type BootedApp } from "./test-boot";
 import { scripted } from "./scripted-runtime";
 
 vi.mock("@bebots/runtime-opencode", () => import("./scripted-runtime"));
@@ -219,9 +212,8 @@ describe("user journey over the live HTTP API", () => {
     expect(run1.sessionId).toBe("sess-1");
     expect((await awaitBotReply(app, conv.id, run1.summary as string)).senderType).toBe("bot");
 
-    const threadAfterUpload = (
-      await api(app, "GET", `/api/v1/conversations/${conv.id}/messages`)
-    ).body as MessageShape[];
+    const threadAfterUpload = (await api(app, "GET", `/api/v1/conversations/${conv.id}/messages`))
+      .body as MessageShape[];
     expect(
       threadAfterUpload.some(
         (m) => m.senderType === "system" && m.content.includes('"kind":"attachment"'),
