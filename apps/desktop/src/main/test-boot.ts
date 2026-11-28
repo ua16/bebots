@@ -217,7 +217,9 @@ export async function uploadAttachment(
   contentType = "text/plain",
 ): Promise<{ status: number; body: unknown }> {
   const form = new FormData();
-  form.append("file", new Blob([bytes], { type: contentType }), fileName);
+  const part = new Uint8Array(bytes.byteLength);
+  part.set(bytes);
+  form.append("file", new Blob([part.buffer], { type: contentType }), fileName);
   const res = await fetch(`${app.base}/api/v1/conversations/${conversationId}/attachments`, {
     method: "POST",
     headers: { Authorization: `Bearer ${app.token}` },
