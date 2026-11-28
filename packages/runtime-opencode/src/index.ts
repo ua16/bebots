@@ -161,6 +161,7 @@ export class OpenCodeRuntime implements AgentRuntime {
   private eventListeners = new Set<EventListener>();
   private eventLoop: Promise<void> | null = null;
   private eventAbort: AbortController | null = null;
+  private modelCatalogReady = false;
 
   constructor(options: OpenCodeRuntimeOptions = {}) {
     this.command = options.command ?? "opencode";
@@ -307,6 +308,7 @@ export class OpenCodeRuntime implements AgentRuntime {
               try {
                 const parsed = JSON.parse(payload) as { type?: string; data?: unknown };
                 if (typeof parsed.type === "string") {
+                  if (parsed.type === "model.updated") this.modelCatalogReady = true;
                   const event = { type: parsed.type, data: parsed.data ?? parsed };
                   for (const listener of this.eventListeners) listener(event);
                 }
@@ -830,28 +832,44 @@ export class OpenCodeRuntime implements AgentRuntime {
     return Effect.tryPromise({
       try: async () => {
         const server = await self.ensureServer();
-        const res = await self.request<{ data?: Array<Record<string, unknown>> }>(
-          server,
-          "GET",
-          "/api/model",
-        );
-        const data = Array.isArray(res) ? res : (res?.data ?? []);
-        return data
-          .filter((m) => typeof m?.providerID === "string" && typeof m?.id === "string")
-          .map((m) => {
-            const base: RuntimeModelInfo = {
-              providerID: m.providerID as string,
-              id: m.id as string,
-              name: typeof m.name === "string" && m.name.length > 0 ? m.name : (m.id as string),
-              enabled: m.enabled !== false,
-            };
-            return typeof m.status === "string"
-              ? {
-                  ...base,
-                  status: m.status as "alpha" | "beta" | "deprecated" | "active",
-                }
-              : base;
+        const load = async (): Promise<readonly RuntimeModelInfo[]> => {
+          const res = await self.request<{ data?: Array<Record<string, unknown>> }>(
+            server,
+            "GET",
+            "/api/model",
+          );
+          const data = Array.isArray(res) ? res : (res?.data ?? []);
+          return data
+            .filter((m) => typeof m?.providerID === "string" && typeof m?.id === "string")
+            .map((m) => {
+              const base: RuntimeModelInfo = {
+                providerID: m.providerID as string,
+                id: m.id as string,
+                name: typeof m.name === "string" && m.name.length > 0 ? m.name : (m.id as string),
+                enabled: m.enabled !== false,
+              };
+              return typeof m.status === "string"
+                ? {
+                    ...base,
+                    status: m.status as "alpha" | "beta" | "deprecated" | "active",
+                  }
+                : base;
+            });
+        };
+        let models = await load();
+        if (models.length > 0) return models;
+        if (!self.modelCatalogReady) {
+          await new Promise<void>((resolve) => {
+            const timer = setTimeout(resolve, 15_000);
+            const unsub = self.subscribe((event) => {
+              if (event.type !== "model.updated") return;
+              clearTimeout(timer);
+              unsub();
+              resolve();
+            });
           });
+        }
+        return load();
       },
       catch: (cause: unknown) => makeError("Failed to list models", cause),
     });
@@ -862,6 +880,7 @@ export class OpenCodeRuntime implements AgentRuntime {
     this.eventAbort = null;
     this.eventLoop = null;
     this.eventListeners.clear();
+    this.modelCatalogReady = false;
     if (this.server) {
       try {
         this.server.process.kill();

@@ -735,4 +735,51 @@ describe("OpenCodeRuntime", () => {
       { providerID: "p3", id: "m3", name: "m3", enabled: false },
     ]);
   });
+
+  it("listModels waits for model.updated when the first catalog is empty", async () => {
+    announceServer(proc);
+    const enc = new TextEncoder();
+    let modelCalls = 0;
+    let eventController: ReadableStreamDefaultController<Uint8Array> | null = null;
+    const { fn: fetchMock, calls } = makeFetch((method, path) => {
+      if (method === "GET" && path === "/api/event") {
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            eventController = controller;
+            controller.enqueue(
+              enc.encode(`data: ${JSON.stringify({ type: "server.connected", data: {} })}\n\n`),
+            );
+          },
+        });
+        return new Response(stream, {
+          status: 200,
+          headers: { "Content-Type": "text/event-stream" },
+        });
+      }
+      if (method === "GET" && path === "/api/model") {
+        modelCalls += 1;
+        if (modelCalls === 1) {
+          setTimeout(() => {
+            eventController?.enqueue(
+              enc.encode(`data: ${JSON.stringify({ type: "model.updated", data: {} })}\n\n`),
+            );
+          }, 20);
+          return jsonResponse({ location: { directory: "/tmp" }, data: [] });
+        }
+        return jsonResponse({
+          location: { directory: "/tmp" },
+          data: [{ id: "m1", modelID: "m1", providerID: "p1", name: "Model One", enabled: true }],
+        });
+      }
+      return jsonResponse({ error: "not found" }, 404);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const runtime = new OpenCodeRuntime();
+    const models = await Effect.runPromise(runtime.listModels());
+    expect(models).toEqual([
+      { providerID: "p1", id: "m1", name: "Model One", enabled: true },
+    ]);
+    expect(calls.filter((c) => c.path === "/api/model")).toHaveLength(2);
+  });
 });
