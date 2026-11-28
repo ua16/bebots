@@ -5,9 +5,18 @@
 // routes without a renderer affordance (run cancel, tasks, notes, activity)
 // are out of scope.
 
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RuntimeEvent } from "@bebots/application";
-import { api, bootTestApp, createBot, reboot, type BootedApp } from "./test-boot";
+import {
+  api,
+  bootTestApp,
+  createBot,
+  reboot,
+  uploadAttachment,
+  type BootedApp,
+} from "./test-boot";
 import { scripted } from "./scripted-runtime";
 
 vi.mock("@bebots/runtime-opencode", () => import("./scripted-runtime"));
@@ -28,6 +37,16 @@ type RunShape = {
 };
 
 type MessageShape = { id: string; senderType: string; content: string };
+
+type AttachmentShape = {
+  botId: string;
+  conversationId: string;
+  fileName: string;
+  savedName: string;
+  relativePath: string;
+  size: number;
+  contentType: string;
+};
 
 function recordedRequest<T>(requests: readonly T[], index: number): T {
   const request = requests[index];
@@ -165,8 +184,29 @@ describe("user journey over the live HTTP API", () => {
     const conv = conversation.body as { id: string; participants: string[] };
     expect(conv.participants).toContain(bot.id);
 
+    // Stage a file on Send: multipart upload, then post text+attachments so the
+    // bot prompt gets a receivedFiles footnote and history keeps a marker chip.
+    const notesBytes = new TextEncoder().encode("standup notes for review");
+    const uploadRes = await uploadAttachment(app, conv.id, "notes.txt", notesBytes);
+    expect(uploadRes.status).toBe(201);
+    const uploaded = uploadRes.body as AttachmentShape;
+    expect(uploaded.savedName).toBe("notes.txt");
+    expect(uploaded.botId).toBe(bot.id);
+    expect(
+      readFileSync(join(app.dir, "bots", bot.id, "receivedFiles", conv.id, "notes.txt")),
+    ).toEqual(Buffer.from(notesBytes));
+
     const posted = await api(app, "POST", `/api/v1/conversations/${conv.id}/messages`, {
       content: "review my notes",
+      attachments: [
+        {
+          savedName: uploaded.savedName,
+          fileName: uploaded.fileName,
+          size: uploaded.size,
+          contentType: uploaded.contentType,
+          botId: uploaded.botId,
+        },
+      ],
     });
     expect(posted.status).toBe(201);
     const first = posted.body as { message: MessageShape; runId: string | null };
@@ -178,6 +218,15 @@ describe("user journey over the live HTTP API", () => {
     expect(run1.summary).toBe("Reviewed 3 notes — 2 need follow-up");
     expect(run1.sessionId).toBe("sess-1");
     expect((await awaitBotReply(app, conv.id, run1.summary as string)).senderType).toBe("bot");
+
+    const threadAfterUpload = (
+      await api(app, "GET", `/api/v1/conversations/${conv.id}/messages`)
+    ).body as MessageShape[];
+    expect(
+      threadAfterUpload.some(
+        (m) => m.senderType === "system" && m.content.includes('"kind":"attachment"'),
+      ),
+    ).toBe(true);
 
     const secondPosted = await api(app, "POST", `/api/v1/conversations/${conv.id}/messages`, {
       content: "so what should I do first?",
@@ -192,7 +241,8 @@ describe("user journey over the live HTTP API", () => {
 
     const request1 = recordedRequest(scripted.requests(), 0);
     const request2 = recordedRequest(scripted.requests(), 1);
-    expect(String(request1.prompt)).toBe("review my notes");
+    expect(String(request1.prompt)).toContain("review my notes");
+    expect(String(request1.prompt)).toContain(`./receivedFiles/${conv.id}/notes.txt`);
     expect(String(request1.botId)).toBe(bot.id);
     expect(String(request2.prompt)).toBe("so what should I do first?");
     // The second message resumes the session the first run created.
@@ -326,6 +376,20 @@ describe("user journey over the live HTTP API", () => {
     expect(messagesAfter.some((m) => m.content === "Reviewed 3 notes — 2 need follow-up")).toBe(
       true,
     );
+    expect(
+      messagesAfter.some(
+        (m) => m.senderType === "system" && m.content.includes('"kind":"attachment"'),
+      ),
+    ).toBe(true);
+    expect(existsSync(join(app.dir, "bots", bot.id, "receivedFiles", conv.id, "notes.txt"))).toBe(
+      true,
+    );
+    const downloadAfter = await fetch(
+      `${app.base}/api/v1/conversations/${conv.id}/attachments/notes.txt?botId=${encodeURIComponent(bot.id)}`,
+      { headers: { Authorization: `Bearer ${app.token}` } },
+    );
+    expect(downloadAfter.status).toBe(200);
+    expect(Buffer.from(await downloadAfter.arrayBuffer())).toEqual(Buffer.from(notesBytes));
 
     const conversationsAfter = (await api(app, "GET", "/api/v1/conversations")).body as {
       id: string;

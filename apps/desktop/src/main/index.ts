@@ -8,6 +8,7 @@ import {
   type ServerResponse,
 } from "node:http";
 import { Effect, Layer } from "effect";
+import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import {
   openDatabase,
   migrate,
@@ -651,7 +652,10 @@ async function setupBotService(): Promise<void> {
     ensureBotSetup,
   });
   const webHandler = HttpRouter.toWebHandler(
-    routes.pipe(Layer.provideMerge(HttpServer.layerServices)),
+    routes.pipe(
+      Layer.provideMerge(NodeFileSystem.layer),
+      Layer.provideMerge(HttpServer.layerServices),
+    ),
   );
 
   const server = createServer(async (req, res) => {

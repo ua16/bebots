@@ -17,6 +17,7 @@
     "@bebots/persistence": "workspace:*",
     "@bebots/runtime-opencode": "workspace:*",
     "@bebots/shared": "workspace:*",
+    "@effect/platform-node": "4.0.5",
     "effect": "^4.0.0",
     "lucide-react": "^1.70.0",
     "react": "^18.3.0",
