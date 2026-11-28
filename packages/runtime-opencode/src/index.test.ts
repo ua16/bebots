@@ -777,9 +777,7 @@ describe("OpenCodeRuntime", () => {
 
     const runtime = new OpenCodeRuntime();
     const models = await Effect.runPromise(runtime.listModels());
-    expect(models).toEqual([
-      { providerID: "p1", id: "m1", name: "Model One", enabled: true },
-    ]);
+    expect(models).toEqual([{ providerID: "p1", id: "m1", name: "Model One", enabled: true }]);
     expect(calls.filter((c) => c.path === "/api/model")).toHaveLength(2);
   });
 });
