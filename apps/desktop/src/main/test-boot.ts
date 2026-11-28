@@ -207,3 +207,22 @@ export async function createBot(app: BootedApp, name: string): Promise<{ id: str
   const res = await api(app, "POST", "/api/v1/bots", { name });
   return res.body as { id: string };
 }
+
+export async function uploadAttachment(
+  app: BootedApp,
+  conversationId: string,
+  fileName: string,
+  bytes: Uint8Array,
+  contentType = "text/plain",
+): Promise<{ status: number; body: unknown }> {
+  const form = new FormData();
+  const part = new Uint8Array(bytes.byteLength);
+  part.set(bytes);
+  form.append("file", new Blob([part.buffer], { type: contentType }), fileName);
+  const res = await fetch(`${app.base}/api/v1/conversations/${conversationId}/attachments`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${app.token}` },
+    body: form,
+  });
+  return { status: res.status, body: res.status === 204 ? null : ((await res.json()) as unknown) };
+}

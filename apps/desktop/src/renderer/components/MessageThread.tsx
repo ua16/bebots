@@ -78,24 +78,24 @@ export function MessageThread({
             const attachment = parseAttachmentMarker(m.content);
             if (attachment !== null) {
               return (
-                <div
+                <button
                   key={m.id}
-                  className="message message-attachment-marker"
+                  type="button"
+                  className="message-attachment-chip"
                   data-testid="attachment-marker"
+                  onClick={() => onDownloadAttachment?.(attachment)}
+                  title={`Download ${attachment.fileName}`}
                 >
-                  <button
-                    type="button"
-                    className="message-attachment-chip"
-                    onClick={() => onDownloadAttachment?.(attachment)}
-                    title={`Download ${attachment.fileName}`}
-                  >
-                    <FileIcon size={16} strokeWidth={2} aria-hidden />
+                  <span className="message-attachment-icon" aria-hidden>
+                    <FileIcon size={16} strokeWidth={2} />
+                  </span>
+                  <span className="message-attachment-meta">
                     <span className="message-attachment-name">{attachment.fileName}</span>
                     <span className="message-attachment-size">
                       {formatFileSize(attachment.size)}
                     </span>
-                  </button>
-                </div>
+                  </span>
+                </button>
               );
             }
             return (
