@@ -422,8 +422,6 @@ export function App() {
     const uploaded: UploadedAttachment[] = [];
     let conversationId = activeConversationId;
     try {
-      // Sending from the empty state (a bot is picked but no thread open) starts
-      // a fresh thread with that bot, then posts the message.
       if (conversationId === null) {
         conversationId = await createConversationWith(selectedId);
         if (conversationId === null) return;
