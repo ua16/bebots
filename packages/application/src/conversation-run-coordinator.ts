@@ -258,7 +258,10 @@ export class ConversationRunCoordinator implements ConversationReplyRecorder {
         for (const attachment of attachments) {
           if (attachment.botId !== String(recipientBotId)) {
             return yield* Effect.fail(
-              new ValidationError("botId", "Attachment botId does not match conversation recipient"),
+              new ValidationError(
+                "botId",
+                "Attachment botId does not match conversation recipient",
+              ),
             );
           }
           yield* attachmentService.assertAttachmentPresent({
@@ -568,10 +571,7 @@ export class ConversationRunCoordinator implements ConversationReplyRecorder {
       // of the conversation go before the conversation row itself.
       yield* runService.deleteRunsForConversation(id);
       if (attachmentService && existing) {
-        yield* attachmentService.removeConversationFiles(
-          conversationId,
-          existing.participants,
-        );
+        yield* attachmentService.removeConversationFiles(conversationId, existing.participants);
       }
       yield* conversationService.deleteConversation(conversationId);
       // In-memory bookkeeping: hop counts and any bot-link pins targeting

@@ -603,10 +603,10 @@ function makeWorkspace(): BotWorkspace {
     writePersona: () => Effect.void,
     homePath: (id) => `/tmp/bots/${id}`,
     removeHome: () => Effect.void,
-      storeReceivedFile: () => Effect.succeed({ savedName: "file", size: 0 }),
-      readReceivedFile: () => Effect.succeed(null),
-      removeReceivedFile: () => Effect.succeed(false),
-      removeReceivedConversationDir: () => Effect.void,
+    storeReceivedFile: () => Effect.succeed({ savedName: "file", size: 0 }),
+    readReceivedFile: () => Effect.succeed(null),
+    removeReceivedFile: () => Effect.succeed(false),
+    removeReceivedConversationDir: () => Effect.void,
   };
 }
 

@@ -434,9 +434,7 @@ export function App() {
 
       const threadId = conversationId;
       for (const item of batch) {
-        setStagedFiles((prev) =>
-          prev.map((f) => (f.id === item.id ? { ...f, progress: 0 } : f)),
-        );
+        setStagedFiles((prev) => prev.map((f) => (f.id === item.id ? { ...f, progress: 0 } : f)));
         const stored = await uploadAttachment(endpoint, threadId, item.file, (ratio) => {
           setStagedFiles((prev) =>
             prev.map((f) => (f.id === item.id ? { ...f, progress: ratio } : f)),
