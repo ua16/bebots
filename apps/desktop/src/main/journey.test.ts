@@ -9,6 +9,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RuntimeEvent } from "@bebots/application";
+import { appendPromptNotes, attachmentPromptNote, attachmentRelativePath } from "@bebots/domain";
 import { api, bootTestApp, createBot, reboot, uploadAttachment, type BootedApp } from "./test-boot";
 import { scripted } from "./scripted-runtime";
 
@@ -231,8 +232,11 @@ describe("user journey over the live HTTP API", () => {
 
     const request1 = recordedRequest(scripted.requests(), 0);
     const request2 = recordedRequest(scripted.requests(), 1);
-    expect(String(request1.prompt)).toContain("review my notes");
-    expect(String(request1.prompt)).toContain(`./receivedFiles/${conv.id}/notes.txt`);
+    expect(String(request1.prompt)).toBe(
+      appendPromptNotes("review my notes", [
+        attachmentPromptNote(attachmentRelativePath(conv.id, "notes.txt")),
+      ]),
+    );
     expect(String(request1.botId)).toBe(bot.id);
     expect(String(request2.prompt)).toBe("so what should I do first?");
     // The second message resumes the session the first run created.

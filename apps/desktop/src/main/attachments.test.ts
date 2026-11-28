@@ -1,6 +1,12 @@
+// Live HTTP attachment contract: upload / uniquify / download / send footnotes /
+// conversation cleanup. Cleanup *failure* (delete must fail and leave the
+// conversation addressable) is covered in conversation-run-coordinator.test.ts
+// — the live stack uses a real Node workspace with no seam to inject FS errors.
+
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { appendPromptNotes, attachmentPromptNote, attachmentRelativePath } from "@bebots/domain";
 import { api, bootTestApp, createBot, uploadAttachment, type BootedApp } from "./test-boot";
 import { scripted } from "./scripted-runtime";
 
@@ -79,8 +85,10 @@ describe("attachments over the live HTTP API", () => {
     const runId = (send.body as { runId: string | null }).runId;
     expect(runId).toBeTruthy();
     const run = await api(app, "GET", `/api/v1/runs/${runId}`);
-    expect((run.body as { prompt: string }).prompt).toContain(
-      `./receivedFiles/${conversationId}/notes.txt`,
+    expect((run.body as { prompt: string }).prompt).toBe(
+      appendPromptNotes("see file", [
+        attachmentPromptNote(attachmentRelativePath(conversationId, "notes.txt")),
+      ]),
     );
 
     const del = await api(app, "DELETE", `/api/v1/conversations/${conversationId}`);
