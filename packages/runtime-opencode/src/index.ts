@@ -856,7 +856,7 @@ export class OpenCodeRuntime implements AgentRuntime {
                 : base;
             });
         };
-        let models = await load();
+        const models = await load();
         if (models.length > 0) return models;
         if (!self.modelCatalogReady) {
           await new Promise<void>((resolve) => {
