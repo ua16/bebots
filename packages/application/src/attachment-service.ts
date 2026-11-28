@@ -81,41 +81,43 @@ export class AttachmentService {
     NotFoundError | ValidationError | WorkspaceError | RepositoryError
   > {
     const workspace = this.workspace;
-    const self = this;
-    return Effect.gen(function* () {
-      const conversationId = String(asConversationId(input.conversationId));
-      if (
-        conversationId.includes("/") ||
-        conversationId.includes("\\") ||
-        conversationId.includes("\0")
-      ) {
-        return yield* Effect.fail(new ValidationError("conversationId", "Unsafe conversationId"));
-      }
-      if (input.bytes.byteLength > MAX_ATTACHMENT_BYTES) {
-        return yield* Effect.fail(
-          new ValidationError("file", `File exceeds ${MAX_ATTACHMENT_BYTES} byte limit`),
-        );
-      }
-      const botId = yield* self.resolveRecipientBotId(conversationId);
-      yield* workspace.ensureHome(botId);
-      const stored = yield* workspace.storeReceivedFile(
-        botId,
-        conversationId,
-        input.originalName,
-        input.bytes,
+    const conversationId = String(asConversationId(input.conversationId));
+    if (
+      conversationId.includes("/") ||
+      conversationId.includes("\\") ||
+      conversationId.includes("\0")
+    ) {
+      return Effect.fail(new ValidationError("conversationId", "Unsafe conversationId"));
+    }
+    if (input.bytes.byteLength > MAX_ATTACHMENT_BYTES) {
+      return Effect.fail(
+        new ValidationError("file", `File exceeds ${MAX_ATTACHMENT_BYTES} byte limit`),
       );
-      const fileName = sanitizeAttachmentFileName(input.originalName);
-      const result: StoredAttachment = {
-        botId: String(botId),
-        conversationId,
-        fileName,
-        savedName: stored.savedName,
-        relativePath: attachmentRelativePath(conversationId, stored.savedName),
-        size: stored.size,
-        contentType: input.contentType.trim() || "application/octet-stream",
-      };
-      return result;
-    });
+    }
+    return this.resolveRecipientBotId(conversationId).pipe(
+      Effect.flatMap((botId) =>
+        Effect.gen(function* () {
+          yield* workspace.ensureHome(botId);
+          const stored = yield* workspace.storeReceivedFile(
+            botId,
+            conversationId,
+            input.originalName,
+            input.bytes,
+          );
+          const fileName = sanitizeAttachmentFileName(input.originalName);
+          const result: StoredAttachment = {
+            botId: String(botId),
+            conversationId,
+            fileName,
+            savedName: stored.savedName,
+            relativePath: attachmentRelativePath(conversationId, stored.savedName),
+            size: stored.size,
+            contentType: input.contentType.trim() || "application/octet-stream",
+          };
+          return result;
+        }),
+      ),
+    );
   }
 
   readAttachment(input: {
