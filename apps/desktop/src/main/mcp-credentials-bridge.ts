@@ -5,7 +5,6 @@ import type {
 
 declare global {
   // Survives vitest `resetModules` so tests and the booted app share one store.
-  // eslint-disable-next-line no-var
   var __bebotsConversationCredentials: ConversationCredentialStore | undefined;
 }
 

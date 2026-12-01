@@ -10,7 +10,7 @@ describe("ConversationCredentialStore", () => {
   });
 
   it("issues a live credential for a Conversation and Bot pair", () => {
-    let now = 1_000;
+    const now = 1_000;
     const store = new ConversationCredentialStore({
       clock: { now: () => now },
       ttlMs: 100,
