@@ -48,7 +48,7 @@ import type { ConversationReplyRecorder } from "@bebots/application";
 import type { BotId, RunStatus, TaskStatus, ScheduleId } from "@bebots/domain";
 import { asBotId, asRunId } from "@bebots/domain";
 import { OpenCodeRuntime } from "@bebots/runtime-opencode";
-import { makeRoutes } from "@bebots/api";
+import { makeRoutes } from "@bebots/api/server";
 import { createNodeBotWorkspace, createWorkspaceIndexer } from "./workspace";
 import type { WorkspaceIndexer } from "./workspace";
 import { HttpRouter, HttpServer } from "effect/http";
