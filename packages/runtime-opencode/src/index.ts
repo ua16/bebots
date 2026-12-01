@@ -14,6 +14,7 @@ import type {
   RuntimeEvent,
   RuntimeModelInfo,
 } from "@bebots/application";
+import { bebotsMcpServerName } from "@bebots/application";
 
 interface ServerInfo {
   readonly process: ReturnType<typeof spawn>;
@@ -235,14 +236,19 @@ export class OpenCodeRuntime implements AgentRuntime {
     method: string,
     path: string,
     body?: unknown,
+    directory?: string,
   ): Promise<T> {
+    const headers: Record<string, string> = {
+      Authorization: this.authHeader(server.password),
+      "Content-Type": "application/json",
+      Accept: "application/json",
+    };
+    if (directory) {
+      headers["x-opencode-directory"] = directory;
+    }
     const init: RequestInit = {
       method,
-      headers: {
-        Authorization: this.authHeader(server.password),
-        "Content-Type": "application/json",
-        Accept: "application/json",
-      },
+      headers,
     };
     if (body !== undefined) {
       init.body = JSON.stringify(body);
@@ -271,6 +277,105 @@ export class OpenCodeRuntime implements AgentRuntime {
     return json && typeof json === "object" && "data" in json
       ? (json as { data: T }).data
       : (json as T);
+  }
+
+  /** Register or replace a remote bebots MCP server for a bot home directory. */
+  async registerBebotsMcp(input: {
+    directory: string;
+    conversationId: string;
+    serverUrl: string;
+    credential: string;
+    botId: string;
+  }): Promise<void> {
+    const server = await this.ensureServer();
+    const name = bebotsMcpServerName(input.conversationId);
+    await this.request(
+      server,
+      "PUT",
+      `/api/experimental/mcp/${encodeURIComponent(name)}`,
+      {
+        config: {
+          type: "remote",
+          url: input.serverUrl,
+          headers: {
+            Authorization: `Bearer ${input.credential}`,
+            "X-Bebots-Bot-Id": input.botId,
+          },
+        },
+      },
+      input.directory,
+    );
+  }
+
+  /** Allow only this Conversation's bebots MCP server on the OpenCode session. */
+  async allowlistBebotsMcpSession(input: {
+    sessionId: string;
+    directory: string;
+    conversationId: string;
+  }): Promise<void> {
+    const server = await this.ensureServer();
+    const name = bebotsMcpServerName(input.conversationId);
+    await this.request(
+      server,
+      "PATCH",
+      `/api/session/${encodeURIComponent(input.sessionId)}`,
+      {
+        permissions: [
+          { action: "mcp.use", resource: "bebots-*", effect: "deny" },
+          { action: "mcp.use", resource: name, effect: "allow" },
+        ],
+      },
+      input.directory,
+    );
+  }
+
+  /** Remove bebots / bebots-* MCP registrations for a bot home (startup / delete). */
+  async stripBebotsMcp(directory: string): Promise<void> {
+    const server = await this.ensureServer();
+    let status: Record<string, unknown> = {};
+    try {
+      status =
+        (await this.request<Record<string, unknown>>(
+          server,
+          "GET",
+          `/api/mcp`,
+          undefined,
+          directory,
+        )) ?? {};
+    } catch {
+      return;
+    }
+    for (const name of Object.keys(status)) {
+      if (name === "bebots" || name.startsWith("bebots-")) {
+        try {
+          await this.request(
+            server,
+            "DELETE",
+            `/api/experimental/mcp/${encodeURIComponent(name)}`,
+            undefined,
+            directory,
+          );
+        } catch {
+          /* best-effort */
+        }
+      }
+    }
+  }
+
+  async removeBebotsMcpForConversation(directory: string, conversationId: string): Promise<void> {
+    const server = await this.ensureServer();
+    const name = bebotsMcpServerName(conversationId);
+    try {
+      await this.request(
+        server,
+        "DELETE",
+        `/api/experimental/mcp/${encodeURIComponent(name)}`,
+        undefined,
+        directory,
+      );
+    } catch {
+      /* best-effort */
+    }
   }
 
   private startEventLoop(server: ServerInfo): void {
@@ -616,6 +721,28 @@ export class OpenCodeRuntime implements AgentRuntime {
         state.unsubscribe = self.subscribe((event) => {
           self.handleNativeEvent(server, state, event);
         });
+
+        if (request.mcp && sessionId) {
+          try {
+            await self.registerBebotsMcp({
+              directory: request.workingDirectory,
+              conversationId: request.mcp.conversationId,
+              serverUrl: request.mcp.serverUrl,
+              credential: request.mcp.credential,
+              botId: String(request.botId),
+            });
+            await self.allowlistBebotsMcpSession({
+              sessionId,
+              directory: request.workingDirectory,
+              conversationId: request.mcp.conversationId,
+            });
+          } catch (e) {
+            state.events.push({
+              _tag: "progress",
+              message: `Conversation MCP registration failed (${e instanceof Error ? e.message : String(e)}) — continuing without refreshed MCP binding.`,
+            });
+          }
+        }
 
         await self.request(server, "POST", `/api/session/${sessionId}/prompt`, {
           text: request.prompt,

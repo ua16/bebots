@@ -10,6 +10,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { vi } from "vitest";
+import { issueConversationCredential } from "./mcp-credentials-bridge";
 
 export type McpRpcBody = {
   result?: {
@@ -175,6 +176,18 @@ export async function api(
   return { status: res.status, body: res.status === 204 ? null : ((await res.json()) as unknown) };
 }
 
+/** Mint a Conversation credential for MCP calls (ADR 0003). */
+export function mcpConversationAuth(
+  botId: string,
+  conversationId: string = `mcp-auth-${botId}`,
+): { Authorization: string; "X-Bebots-Bot-Id": string } {
+  const { token } = issueConversationCredential(conversationId, botId);
+  return {
+    Authorization: `Bearer ${token}`,
+    "X-Bebots-Bot-Id": botId,
+  };
+}
+
 /** JSON-RPC POST against `/mcp`, with the shared Accept/auth headers. */
 export async function mcpRpc(
   app: BootedApp,
@@ -188,7 +201,6 @@ export async function mcpRpc(
     headers: {
       "Content-Type": "application/json",
       Accept: "application/json, text/event-stream",
-      Authorization: `Bearer ${app.token}`,
       ...headers,
     },
     body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),

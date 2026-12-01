@@ -5,6 +5,7 @@ import {
   bootTestApp,
   createBot as createBotViaApi,
   mcpRpc,
+  mcpConversationAuth,
   toolPayload as toolPayloadFromContract,
   type BootedApp,
   type McpRpcBody,
@@ -47,6 +48,10 @@ vi.mock("@bebots/runtime-opencode", async () => {
       return Effect.succeed({ exitCode: 0, summary: "ok" });
     }
     close() {}
+    async registerBebotsMcp() {}
+    async allowlistBebotsMcpSession() {}
+    async stripBebotsMcp() {}
+    async removeBebotsMcpForConversation() {}
   }
   return {
     OpenCodeRuntime: FakeRuntime,
@@ -87,7 +92,7 @@ describe("MCP bot-to-bot send_message session continuity (live app boot)", () =>
   }
 
   function rpc(method: string, params: Record<string, unknown>, id: number, botId: string) {
-    return mcpRpc(app, method, params, id, { "X-Bebots-Bot-Id": botId }).then(
+    return mcpRpc(app, method, params, id, mcpConversationAuth(botId)).then(
       (result) => result.body,
     );
   }

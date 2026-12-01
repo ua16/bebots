@@ -24,6 +24,7 @@ import {
 import type { AgentRuntime, RunHandle, RunRequest, RuntimeError, RuntimeEvent } from "./runtime.js";
 import type { ConversationSessionOps } from "./conversation-service.js";
 import type { ConversationReplyRecorder } from "./conversation-run-coordinator.js";
+import type { ConversationCredentialStore } from "./conversation-credential-store.js";
 import type {
   BotRepository,
   BotWorkspace,
@@ -76,6 +77,10 @@ export interface RunServiceDeps {
   /** Global concurrency limits. */
   readonly maxConcurrentRuns?: number;
   readonly maxConcurrentRunsPerBot?: number;
+  /** When set with mcpServerUrl, conversation runs get a Conversation credential + MCP setup. */
+  readonly conversationCredentials?: ConversationCredentialStore;
+  /** Absolute URL of bebots `/mcp` (e.g. http://127.0.0.1:port/mcp). */
+  readonly mcpServerUrl?: () => string | undefined;
 }
 
 export interface TaskResultRecorder {
@@ -122,6 +127,8 @@ export class RunService {
   private readonly settings: AppSettingsService | undefined;
   private readonly maxConcurrentRuns: number;
   private readonly maxConcurrentRunsPerBot: number;
+  private readonly conversationCredentials: ConversationCredentialStore | undefined;
+  private readonly mcpServerUrl: (() => string | undefined) | undefined;
   private paused: boolean = false;
   private readonly handles = new Map<string, RunHandle>();
   private readonly inputDeadlineTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -140,6 +147,8 @@ export class RunService {
     this.settings = deps.settings;
     this.maxConcurrentRuns = deps.maxConcurrentRuns ?? 10;
     this.maxConcurrentRunsPerBot = deps.maxConcurrentRunsPerBot ?? 3;
+    this.conversationCredentials = deps.conversationCredentials;
+    this.mcpServerUrl = deps.mcpServerUrl;
   }
 
   startRun(
@@ -241,6 +250,25 @@ export class RunService {
         }
       }
 
+      let mcp: RunRequest["mcp"];
+      const mcpUrl = self.mcpServerUrl?.();
+      if (
+        input.conversationId &&
+        self.conversationCredentials &&
+        typeof mcpUrl === "string" &&
+        mcpUrl.length > 0
+      ) {
+        const binding = self.conversationCredentials.issue(
+          String(input.conversationId),
+          String(input.botId),
+        );
+        mcp = {
+          conversationId: String(input.conversationId),
+          serverUrl: mcpUrl,
+          credential: binding.token,
+        };
+      }
+
       const request: RunRequest = {
         botId: input.botId,
         workingDirectory: home,
@@ -248,6 +276,7 @@ export class RunService {
         sessionId: resumeSessionId,
         timeoutMs,
         ...(model !== null && { model }),
+        ...(mcp !== undefined && { mcp }),
       } as RunRequest;
 
       const handle = yield* self.runtime.startRun(request);

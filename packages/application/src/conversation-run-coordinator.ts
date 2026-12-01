@@ -67,6 +67,11 @@ export interface ConversationRunCoordinatorDeps {
   /** Optional injected clock (bot-link pin TTLs); defaults to wall time. */
   readonly clock?: Clock;
   readonly attachmentService?: AttachmentService;
+  /** After a conversation row is gone — e.g. revoke Conversation credentials / MCP regs. */
+  readonly onConversationDeleted?: (
+    conversationId: string,
+    participants: readonly string[],
+  ) => Effect.Effect<void, never>;
 }
 
 /**
@@ -103,6 +108,12 @@ export class ConversationRunCoordinator implements ConversationReplyRecorder {
   private readonly botRepo: BotRepository;
   private readonly clock: Clock;
   private readonly attachmentService: AttachmentService | undefined;
+  private readonly onConversationDeleted:
+    | ((
+        conversationId: string,
+        participants: readonly string[],
+      ) => Effect.Effect<void, never>)
+    | undefined;
   private readonly hopCounts = new Map<string, number>();
 
   /** Pins: caller bot id → target bot id → pinned (caller, target) conversation. */
@@ -116,6 +127,7 @@ export class ConversationRunCoordinator implements ConversationReplyRecorder {
     this.botRepo = deps.botRepo;
     this.clock = deps.clock ?? { now: () => Date.now() };
     this.attachmentService = deps.attachmentService;
+    this.onConversationDeleted = deps.onConversationDeleted;
   }
 
   // --- Bot-to-bot link pins (send_message continuity) ---
@@ -586,6 +598,9 @@ export class ConversationRunCoordinator implements ConversationReplyRecorder {
         if (targets.size === 0) self.botLinks.delete(callerId);
       }
       self.botLinkConversations.delete(conversationId);
+      if (self.onConversationDeleted && existing) {
+        yield* self.onConversationDeleted(conversationId, existing.participants);
+      }
     });
   }
 

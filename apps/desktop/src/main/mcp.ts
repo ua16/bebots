@@ -2,23 +2,56 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { z } from "zod";
 import { Effect } from "effect";
-import type { BotRepository, RunService } from "@bebots/application";
-import type { ConversationRunCoordinator, ScheduleService } from "@bebots/application";
-import type { TaskService } from "@bebots/application";
+import type {
+  BotRepository,
+  ConversationCredentialStore,
+  ConversationRunCoordinator,
+  ConversationService,
+  RunService,
+  ScheduleService,
+  TaskService,
+} from "@bebots/application";
 import type { Run, Schedule } from "@bebots/domain";
 import { asBotId, nextScheduleFire, validateScheduleTrigger } from "@bebots/domain";
 
 export interface McpDeps {
   readonly botRepo: BotRepository;
   readonly conversationCoordinator: ConversationRunCoordinator;
+  readonly conversationService: ConversationService;
   readonly runService?: RunService;
   readonly taskService: TaskService;
   /** Present when durable scheduling is wired; enables the schedule tools. */
   readonly scheduleService?: ScheduleService;
+  readonly credentials: ConversationCredentialStore;
+  /**
+   * After soft-recover rotates a credential, refresh the OpenCode remote MCP
+   * registration so the next tool call presents the new bearer.
+   */
+  readonly onCredentialRotated?: (binding: {
+    conversationId: string;
+    botId: string;
+    credential: string;
+  }) => Promise<void>;
 }
 
 export interface McpHandle {
   readonly handleRequest: (req: Request) => Promise<Response>;
+}
+
+function bearerToken(req: Request): string | null {
+  const auth = req.headers.get("authorization");
+  if (!auth) return null;
+  const match = /^Bearer\s+(.+)$/i.exec(auth.trim());
+  return match?.[1]?.trim() || null;
+}
+
+const CONVERSATION_SCOPE_PREFIX = "conversation:";
+
+export function conversationIdFromAuthInfo(
+  authInfo: { scopes?: string[] } | undefined,
+): string | undefined {
+  const scope = authInfo?.scopes?.find((s) => s.startsWith(CONVERSATION_SCOPE_PREFIX));
+  return scope ? scope.slice(CONVERSATION_SCOPE_PREFIX.length) : undefined;
 }
 
 const WINDOW_MS = 60_000;
@@ -381,11 +414,56 @@ function scheduleToPayload(schedule: Schedule) {
   };
 }
 
+async function resolveAuthInfo(
+  deps: McpDeps,
+  req: Request,
+): Promise<{ token: string; clientId: string; scopes: string[] } | undefined> {
+  const headerBotId = req.headers.get("x-bebots-bot-id")?.trim() || null;
+  const token = bearerToken(req);
+  if (!token || !headerBotId) return undefined;
+
+  const resolved = deps.credentials.resolve(token);
+  if (!resolved) return undefined;
+  if (resolved.botId !== headerBotId) return undefined;
+
+  if (resolved.expired) {
+    const conversation = await Effect.runPromise(
+      deps.conversationService.getConversation(resolved.conversationId),
+    );
+    if (!conversation?.participants.includes(headerBotId)) return undefined;
+
+    const next = deps.credentials.softRecover(token);
+    if (!next) return undefined;
+    if (deps.onCredentialRotated) {
+      try {
+        await deps.onCredentialRotated({
+          conversationId: next.conversationId,
+          botId: next.botId,
+          credential: next.token,
+        });
+      } catch {
+        /* best-effort OpenCode refresh */
+      }
+    }
+    return {
+      token: next.token,
+      clientId: next.botId,
+      scopes: [`${CONVERSATION_SCOPE_PREFIX}${next.conversationId}`],
+    };
+  }
+
+  deps.credentials.touch(token);
+  return {
+    token,
+    clientId: resolved.botId,
+    scopes: [`${CONVERSATION_SCOPE_PREFIX}${resolved.conversationId}`],
+  };
+}
+
 export async function createMcpServer(deps: McpDeps): Promise<McpHandle> {
   return {
     handleRequest: async (req: Request) => {
-      const botId = req.headers.get("x-bebots-bot-id");
-      const authInfo = botId ? { token: "", clientId: botId, scopes: [] as string[] } : undefined;
+      const authInfo = await resolveAuthInfo(deps, req);
       const server = buildServer(deps);
       const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: true });
       await server.connect(transport);

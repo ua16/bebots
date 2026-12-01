@@ -32,6 +32,7 @@ import {
   ConversationService,
   ConversationSessionService,
   ConversationRunCoordinator,
+  ConversationCredentialStore,
   TaskService,
   ScheduleService,
   ActivityService,
@@ -52,6 +53,7 @@ import { createNodeBotWorkspace, createWorkspaceIndexer } from "./workspace";
 import type { WorkspaceIndexer } from "./workspace";
 import { HttpRouter, HttpServer } from "effect/http";
 import { createMcpServer } from "./mcp";
+import { setConversationCredentialStore } from "./mcp-credentials-bridge";
 
 const isDev = !app.isPackaged;
 
@@ -269,6 +271,10 @@ async function setupBotService(): Promise<void> {
     process.env.SHOW_SCHEDULING_LOGS === "true";
   const runtime = new OpenCodeRuntime({ extraLogs });
   runtimeInstance = runtime;
+  const conversationCredentials = new ConversationCredentialStore({
+    clock: { now: () => Date.now() },
+  });
+  setConversationCredentialStore(conversationCredentials);
   // Run finalization posts completed conversation runs into the thread as bot
   // replies through the coordinator (declared just below) — PLAN §12 M3:
   // regardless of which path started the run. The annotated closures resolve
@@ -293,6 +299,8 @@ async function setupBotService(): Promise<void> {
     conversationMessages: conversationReplyRecorder,
     // Bot model override → app default model resolution (settings v14).
     settings: settingsService,
+    conversationCredentials,
+    mcpServerUrl: () => (apiEndpoint ? `${apiEndpoint.url}/mcp` : undefined),
   });
   // Completes the reply loop: human messages in a bot conversation trigger a
   // run for a participant bot, resuming the stored session.
@@ -306,6 +314,19 @@ async function setupBotService(): Promise<void> {
     runService,
     botRepo: repo,
     attachmentService,
+    onConversationDeleted: (conversationId, participants) =>
+      Effect.sync(() => {
+        conversationCredentials.revokeConversation(conversationId);
+        for (const participant of participants) {
+          if (participant === "human") continue;
+          void runtime
+            .removeBebotsMcpForConversation(
+              workspace.homePath(asBotId(participant)),
+              conversationId,
+            )
+            .catch(() => undefined);
+        }
+      }),
   });
   const taskService = new TaskService({
     taskRepo,
@@ -359,9 +380,21 @@ async function setupBotService(): Promise<void> {
   const mcp = await createMcpServer({
     botRepo: repo,
     conversationCoordinator,
+    conversationService,
     runService,
     taskService,
     scheduleService,
+    credentials: conversationCredentials,
+    onCredentialRotated: async ({ conversationId, botId, credential }) => {
+      if (!apiEndpoint) return;
+      await runtime.registerBebotsMcp({
+        directory: workspace.homePath(asBotId(botId)),
+        conversationId,
+        serverUrl: `${apiEndpoint.url}/mcp`,
+        credential,
+        botId,
+      });
+    },
   });
   mcpHandle = mcp;
   const activityService = new ActivityService({
@@ -395,23 +428,11 @@ async function setupBotService(): Promise<void> {
     ].join("\n");
   };
   const writeBotMcpConfig = async (botId: string) => {
-    if (!apiEndpoint) return;
     const home = workspace.homePath(asBotId(botId));
     fsMod.mkdirSync(home, { recursive: true });
-    const cfg = {
-      mcp: {
-        servers: {
-          bebots: {
-            type: "remote",
-            url: `${apiEndpoint.url}/mcp`,
-            headers: {
-              Authorization: `Bearer ${apiEndpoint.token}`,
-              "X-Bebots-Bot-Id": botId,
-            },
-          },
-        },
-      },
-    };
+    // ADR 0003: Conversation MCP servers are registered dynamically per run —
+    // do not pin a shared instance bearer in opencode.json.
+    const cfg = { mcp: { servers: {} as Record<string, never> } };
     fsMod.writeFileSync(pathMod.join(home, "opencode.json"), JSON.stringify(cfg, null, 2), "utf8");
   };
   const injectProtocol = async (botId: string) => {
@@ -679,16 +700,20 @@ async function setupBotService(): Promise<void> {
         return;
       }
 
-      // Auth: frozen quirks.
-      const auth = req.headers.authorization;
-      if (auth && auth !== `Bearer ${token}` && auth !== token) {
-        res.statusCode = 401;
-        res.setHeader("Content-Type", "application/json");
-        res.end(JSON.stringify({ error: "Unauthorized" }));
-        return;
+      // Auth: frozen quirks for the HTTP API. `/mcp` uses Conversation
+      // credentials (ADR 0003), validated inside the MCP handler — not the
+      // instance API token.
+      if (pathname !== "/mcp") {
+        const auth = req.headers.authorization;
+        if (auth && auth !== `Bearer ${token}` && auth !== token) {
+          res.statusCode = 401;
+          res.setHeader("Content-Type", "application/json");
+          res.end(JSON.stringify({ error: "Unauthorized" }));
+          return;
+        }
       }
 
-      // /mcp passthrough (out of scope).
+      // /mcp passthrough (out of scope for Effect HttpApi).
       if (pathname === "/mcp") {
         const chunks: Buffer[] = [];
         for await (const c of req) chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c));
@@ -768,6 +793,12 @@ async function setupBotService(): Promise<void> {
   const existingBots = await Effect.runPromise(service.listBots(false));
   for (const b of existingBots) {
     await ensureBotSetup(String(b.id));
+    // ADR 0003: drop any leftover bebots MCP regs from a previous process.
+    try {
+      await runtime.stripBebotsMcp(workspace.homePath(b.id));
+    } catch {
+      /* OpenCode may be unavailable in some test fakes */
+    }
   }
 }
 

@@ -31,6 +31,10 @@ export class FakeRuntime {
     return Effect.succeed({ exitCode: 0, summary: "ok", sessionId: "sess-1" });
   }
   close() {}
+  async registerBebotsMcp() {}
+  async allowlistBebotsMcpSession() {}
+  async stripBebotsMcp() {}
+  async removeBebotsMcpForConversation() {}
 }
 
 // The part of the `@bebots/runtime-opencode` module surface the app imports

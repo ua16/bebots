@@ -19,6 +19,16 @@ export interface RuntimeError {
   readonly cause?: unknown;
 }
 
+/**
+ * Per-run OpenCode MCP binding: register `bebots-<conversationId>` with a
+ * Conversation credential and allowlist it on the session (ADR 0003).
+ */
+export interface RunMcpSetup {
+  readonly conversationId: string;
+  readonly serverUrl: string;
+  readonly credential: string;
+}
+
 export interface RunRequest {
   readonly botId: BotId;
   readonly workingDirectory: string;
@@ -27,6 +37,8 @@ export interface RunRequest {
   readonly timeoutMs: number;
   /** Model override (bot's model or the app default) the run should use. */
   readonly model?: ModelRef;
+  /** When set, the runtime registers/allowlists the Conversation MCP server. */
+  readonly mcp?: RunMcpSetup;
 }
 
 export interface RunHandle {
