@@ -317,14 +317,13 @@ async function setupBotService(): Promise<void> {
     onConversationDeleted: (conversationId, participants) =>
       Effect.sync(() => {
         conversationCredentials.revokeConversation(conversationId);
+        const remove = runtime.removeBebotsMcpForConversation?.bind(runtime);
+        if (!remove) return;
         for (const participant of participants) {
           if (participant === "human") continue;
-          void runtime
-            .removeBebotsMcpForConversation(
-              workspace.homePath(asBotId(participant)),
-              conversationId,
-            )
-            .catch(() => undefined);
+          void remove(workspace.homePath(asBotId(participant)), conversationId).catch(
+            () => undefined,
+          );
         }
       }),
   });

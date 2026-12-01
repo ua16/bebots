@@ -103,6 +103,10 @@ export class ScriptedRuntime {
   }
 
   close() {}
+  async registerBebotsMcp() {}
+  async allowlistBebotsMcpSession() {}
+  async stripBebotsMcp() {}
+  async removeBebotsMcpForConversation() {}
 }
 
 export const OpenCodeRuntime = ScriptedRuntime;
