@@ -4,6 +4,7 @@ import {
   bootTestApp,
   createBot as createBotViaApi,
   mcpRpc,
+  mcpConversationAuth,
   toolPayload,
   type BootedApp,
 } from "./test-boot";
@@ -25,6 +26,7 @@ type SchedulePayload = {
 // The fake runtime placeholder mirrors the other MCP boot tests.
 vi.mock("@bebots/runtime-opencode", async () => {
   const { Effect, Stream } = await import("effect");
+  const { bebotsMcpRuntimeStubs } = await import("./mcp-runtime-stubs");
   let runs = 0;
   class FakeRuntime {
     readonly id = "fake";
@@ -43,6 +45,10 @@ vi.mock("@bebots/runtime-opencode", async () => {
       return Effect.succeed({ exitCode: 0, summary: "ok" });
     }
     close() {}
+    registerBebotsMcp = bebotsMcpRuntimeStubs.registerBebotsMcp;
+    allowlistBebotsMcpSession = bebotsMcpRuntimeStubs.allowlistBebotsMcpSession;
+    stripBebotsMcp = bebotsMcpRuntimeStubs.stripBebotsMcp;
+    removeBebotsMcpForConversation = bebotsMcpRuntimeStubs.removeBebotsMcpForConversation;
   }
   return {
     OpenCodeRuntime: FakeRuntime,
@@ -73,7 +79,7 @@ describe("MCP schedule tools (live app boot)", () => {
   }
 
   function rpc(method: string, params: Record<string, unknown>, id: number, botId: string) {
-    return mcpRpc(app, method, params, id, { "X-Bebots-Bot-Id": botId }).then(
+    return mcpRpc(app, method, params, id, mcpConversationAuth(app, botId)).then(
       (result) => result.body,
     );
   }

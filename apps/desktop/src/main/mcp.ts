@@ -2,23 +2,78 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { z } from "zod";
 import { Effect } from "effect";
-import type { BotRepository, RunService } from "@bebots/application";
-import type { ConversationRunCoordinator, ScheduleService } from "@bebots/application";
-import type { TaskService } from "@bebots/application";
+import type {
+  BotRepository,
+  ConversationCredentialStore,
+  ConversationRunCoordinator,
+  ConversationService,
+  RunService,
+  ScheduleService,
+  TaskService,
+} from "@bebots/application";
 import type { Run, Schedule } from "@bebots/domain";
 import { asBotId, nextScheduleFire, validateScheduleTrigger } from "@bebots/domain";
 
 export interface McpDeps {
   readonly botRepo: BotRepository;
   readonly conversationCoordinator: ConversationRunCoordinator;
+  readonly conversationService: ConversationService;
   readonly runService?: RunService;
   readonly taskService: TaskService;
   /** Present when durable scheduling is wired; enables the schedule tools. */
   readonly scheduleService?: ScheduleService;
+  readonly credentials: ConversationCredentialStore;
+  readonly onCredentialRotated?: (binding: {
+    conversationId: string;
+    botId: string;
+    credential: string;
+  }) => Promise<void>;
 }
 
 export interface McpHandle {
   readonly handleRequest: (req: Request) => Promise<Response>;
+}
+
+export class CredentialRotationError extends Error {
+  readonly status = 503;
+  constructor(message: string) {
+    super(message);
+    this.name = "CredentialRotationError";
+  }
+}
+
+function bearerToken(req: Request): string | null {
+  const auth = req.headers.get("authorization");
+  if (!auth) return null;
+  const match = /^Bearer\s+(.+)$/i.exec(auth.trim());
+  return match?.[1]?.trim() || null;
+}
+
+const CONVERSATION_SCOPE_PREFIX = "conversation:";
+
+async function isSuccessfulToolsCall(req: Request, response: Response): Promise<boolean> {
+  if (req.method !== "POST") return false;
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
+    return false;
+  }
+  if (!body || typeof body !== "object" || (body as { method?: unknown }).method !== "tools/call") {
+    return false;
+  }
+  if (!response.ok) return false;
+  try {
+    const payload = (await response.clone().json()) as {
+      error?: unknown;
+      result?: { isError?: boolean };
+    };
+    if (payload.error) return false;
+    if (payload.result?.isError) return false;
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 const WINDOW_MS = 60_000;
@@ -381,11 +436,68 @@ function scheduleToPayload(schedule: Schedule) {
   };
 }
 
+async function resolveAuthInfo(
+  deps: McpDeps,
+  req: Request,
+): Promise<{ token: string; clientId: string; scopes: string[] } | undefined> {
+  const headerBotId = req.headers.get("x-bebots-bot-id")?.trim() || null;
+  const token = bearerToken(req);
+  if (!token || !headerBotId) return undefined;
+
+  const resolved = deps.credentials.resolve(token);
+  if (!resolved) return undefined;
+  if (resolved.botId !== headerBotId) return undefined;
+
+  if (resolved.expired) {
+    const conversation = await Effect.runPromise(
+      deps.conversationService.getConversation(resolved.conversationId),
+    );
+    if (!conversation?.participants.includes(headerBotId)) return undefined;
+
+    const next = deps.credentials.softRecover(token);
+    if (!next) return undefined;
+    try {
+      if (deps.onCredentialRotated) {
+        await deps.onCredentialRotated({
+          conversationId: next.conversationId,
+          botId: next.botId,
+          credential: next.token,
+        });
+      }
+      deps.credentials.commitSoftRecover(token);
+    } catch (error) {
+      deps.credentials.rollbackSoftRecover(token, next.token);
+      throw new CredentialRotationError(
+        error instanceof Error ? error.message : "Failed to refresh Conversation MCP registration",
+      );
+    }
+    return {
+      token: next.token,
+      clientId: next.botId,
+      scopes: [`${CONVERSATION_SCOPE_PREFIX}${next.conversationId}`],
+    };
+  }
+
+  return {
+    token,
+    clientId: resolved.botId,
+    scopes: [`${CONVERSATION_SCOPE_PREFIX}${resolved.conversationId}`],
+  };
+}
+
 export async function createMcpServer(deps: McpDeps): Promise<McpHandle> {
   return {
     handleRequest: async (req: Request) => {
-      const botId = req.headers.get("x-bebots-bot-id");
-      const authInfo = botId ? { token: "", clientId: botId, scopes: [] as string[] } : undefined;
+      const requestForMethod = req.clone();
+      let authInfo: { token: string; clientId: string; scopes: string[] } | undefined;
+      try {
+        authInfo = await resolveAuthInfo(deps, req);
+      } catch (error) {
+        if (error instanceof CredentialRotationError) {
+          return Response.json({ error: error.message }, { status: error.status });
+        }
+        throw error;
+      }
       const server = buildServer(deps);
       const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: true });
       await server.connect(transport);
@@ -394,6 +506,9 @@ export async function createMcpServer(deps: McpDeps): Promise<McpHandle> {
         await transport.close();
       } catch {
         /* ignore */
+      }
+      if (authInfo && (await isSuccessfulToolsCall(requestForMethod, response))) {
+        deps.credentials.touch(authInfo.token);
       }
       return response;
     },

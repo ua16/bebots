@@ -19,6 +19,12 @@ export interface RuntimeError {
   readonly cause?: unknown;
 }
 
+export interface RunMcpSetup {
+  readonly conversationId: string;
+  readonly serverUrl: string;
+  readonly credential: string;
+}
+
 export interface RunRequest {
   readonly botId: BotId;
   readonly workingDirectory: string;
@@ -27,6 +33,7 @@ export interface RunRequest {
   readonly timeoutMs: number;
   /** Model override (bot's model or the app default) the run should use. */
   readonly model?: ModelRef;
+  readonly mcp?: RunMcpSetup;
 }
 
 export interface RunHandle {

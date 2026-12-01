@@ -10,6 +10,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { vi } from "vitest";
+import type { ConversationCredentialBinding } from "@bebots/application";
 
 export type McpRpcBody = {
   result?: {
@@ -35,6 +36,11 @@ export type BootedApp = {
   appHandlers: Record<string, IpcHandler>;
   /** The mocked `ipcMain`, exposed so suites can assert handle calls. */
   ipcMain: { handle: ReturnType<typeof vi.fn> };
+  /** Mint a Conversation credential against the booted app's store. */
+  issueConversationCredential: (
+    conversationId: string,
+    botId: string,
+  ) => ConversationCredentialBinding;
   /** Remove the fake user-data dir. */
   dispose: () => void;
 };
@@ -112,6 +118,7 @@ export async function bootTestApp(options: BootOptions = {}): Promise<BootedApp>
   await import("./index.js");
   await waitForBoot(dir);
 
+  const { issueConversationCredential } = await import("./mcp-credentials-bridge.js");
   const base = `http://127.0.0.1:${readFileSync(join(dir, "api-port.txt"), "utf8").trim()}`;
   const token = readFileSync(join(dir, "api-token.txt"), "utf8").trim();
 
@@ -122,6 +129,7 @@ export async function bootTestApp(options: BootOptions = {}): Promise<BootedApp>
     handlers,
     appHandlers,
     ipcMain,
+    issueConversationCredential,
     dispose: () => rmSync(dir, { recursive: true, force: true }),
   };
 }
@@ -175,6 +183,18 @@ export async function api(
   return { status: res.status, body: res.status === 204 ? null : ((await res.json()) as unknown) };
 }
 
+export function mcpConversationAuth(
+  app: BootedApp,
+  botId: string,
+  conversationId: string = `mcp-auth-${botId}`,
+): { Authorization: string; "X-Bebots-Bot-Id": string } {
+  const { token } = app.issueConversationCredential(conversationId, botId);
+  return {
+    Authorization: `Bearer ${token}`,
+    "X-Bebots-Bot-Id": botId,
+  };
+}
+
 /** JSON-RPC POST against `/mcp`, with the shared Accept/auth headers. */
 export async function mcpRpc(
   app: BootedApp,
@@ -188,7 +208,6 @@ export async function mcpRpc(
     headers: {
       "Content-Type": "application/json",
       Accept: "application/json, text/event-stream",
-      Authorization: `Bearer ${app.token}`,
       ...headers,
     },
     body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
