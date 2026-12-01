@@ -20,10 +20,6 @@ export interface ConversationCredentialStoreDeps {
   readonly generateToken?: () => string;
 }
 
-/**
- * In-memory Conversation credentials keyed by opaque token, scoped per
- * (Conversation, Bot). Expired entries remain as tombstones for soft-recover.
- */
 export class ConversationCredentialStore {
   private readonly byToken = new Map<string, ConversationCredentialBinding>();
   private readonly byPair = new Map<string, string>();
@@ -41,11 +37,17 @@ export class ConversationCredentialStore {
     return `${conversationId}\0${botId}`;
   }
 
-  /** Mint or replace the live credential for (conversation, bot). */
+  private tombstone(token: string): void {
+    const binding = this.byToken.get(token);
+    if (!binding) return;
+    const expiresAt = Math.min(binding.expiresAt, this.clock.now());
+    this.byToken.set(token, { ...binding, expiresAt });
+  }
+
   issue(conversationId: string, botId: string): ConversationCredentialBinding {
     const key = this.pairKey(conversationId, botId);
     const previous = this.byPair.get(key);
-    if (previous) this.byToken.delete(previous);
+    if (previous) this.tombstone(previous);
 
     const token = this.generateToken();
     const binding: ConversationCredentialBinding = {
@@ -59,11 +61,6 @@ export class ConversationCredentialStore {
     return binding;
   }
 
-  /**
-   * Resolve a presented bearer. Live credentials are returned with
-   * `expired: false`. Tombstones (past TTL) return `expired: true` so the
-   * caller can soft-recover. Unknown tokens return null.
-   */
   resolve(token: string): (ConversationCredentialBinding & { readonly expired: boolean }) | null {
     const binding = this.byToken.get(token);
     if (!binding) return null;
@@ -71,7 +68,6 @@ export class ConversationCredentialStore {
     return { ...binding, expired };
   }
 
-  /** Slide TTL on a live credential. No-op if missing or expired. */
   touch(token: string): ConversationCredentialBinding | null {
     const binding = this.byToken.get(token);
     if (!binding) return null;
@@ -84,16 +80,46 @@ export class ConversationCredentialStore {
     return next;
   }
 
-  /**
-   * Soft-recover from a tombstone: mint a new credential for the same
-   * (Conversation, Bot). Caller must have already verified Bot match /
-   * participation. Returns null if the token is unknown or still live.
-   */
   softRecover(token: string): ConversationCredentialBinding | null {
     const binding = this.byToken.get(token);
     if (!binding) return null;
     if (this.clock.now() < binding.expiresAt) return null;
-    return this.issue(binding.conversationId, binding.botId);
+
+    const key = this.pairKey(binding.conversationId, binding.botId);
+    const currentLive = this.byPair.get(key);
+    if (currentLive && currentLive !== token) {
+      const live = this.byToken.get(currentLive);
+      if (live && this.clock.now() < live.expiresAt) {
+        this.tombstone(currentLive);
+      }
+    }
+
+    const nextToken = this.generateToken();
+    const next: ConversationCredentialBinding = {
+      token: nextToken,
+      conversationId: binding.conversationId,
+      botId: binding.botId,
+      expiresAt: this.clock.now() + this.ttlMs,
+    };
+    this.byToken.set(nextToken, next);
+    this.byPair.set(key, nextToken);
+    return next;
+  }
+
+  commitSoftRecover(presentedToken: string): void {
+    this.byToken.delete(presentedToken);
+  }
+
+  rollbackSoftRecover(presentedToken: string, mintedToken: string): void {
+    this.byToken.delete(mintedToken);
+    const tombstone = this.byToken.get(presentedToken);
+    if (!tombstone) {
+      for (const [key, token] of this.byPair) {
+        if (token === mintedToken) this.byPair.delete(key);
+      }
+      return;
+    }
+    this.byPair.set(this.pairKey(tombstone.conversationId, tombstone.botId), presentedToken);
   }
 
   revokeConversation(conversationId: string): void {
@@ -105,8 +131,23 @@ export class ConversationCredentialStore {
     }
   }
 
-  /** Tokens currently registered for a conversation (live or tombstone). */
-  listForConversation(conversationId: string): readonly ConversationCredentialBinding[] {
-    return [...this.byToken.values()].filter((b) => b.conversationId === conversationId);
+  hasLive(conversationId: string, botId: string): boolean {
+    const token = this.byPair.get(this.pairKey(conversationId, botId));
+    if (!token) return false;
+    const binding = this.byToken.get(token);
+    return !!binding && this.clock.now() < binding.expiresAt;
+  }
+
+  reapExpired(): readonly ConversationCredentialBinding[] {
+    const now = this.clock.now();
+    const removed: ConversationCredentialBinding[] = [];
+    for (const [token, binding] of [...this.byToken]) {
+      if (now < binding.expiresAt) continue;
+      this.byToken.delete(token);
+      const key = this.pairKey(binding.conversationId, binding.botId);
+      if (this.byPair.get(key) === token) this.byPair.delete(key);
+      removed.push(binding);
+    }
+    return removed;
   }
 }

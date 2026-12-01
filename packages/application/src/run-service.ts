@@ -77,7 +77,6 @@ export interface RunServiceDeps {
   /** Global concurrency limits. */
   readonly maxConcurrentRuns?: number;
   readonly maxConcurrentRunsPerBot?: number;
-  /** When set with mcpServerUrl, conversation runs get a Conversation credential + MCP setup. */
   readonly conversationCredentials?: ConversationCredentialStore;
   /** Absolute URL of bebots `/mcp` (e.g. http://127.0.0.1:port/mcp). */
   readonly mcpServerUrl?: () => string | undefined;

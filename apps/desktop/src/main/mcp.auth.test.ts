@@ -52,7 +52,7 @@ describe("MCP Conversation credential auth", () => {
         arguments: { target_bot_id: b.id, content: "hi" },
       },
       1,
-      mcpConversationAuth(a.id),
+      mcpConversationAuth(app, a.id),
     );
     expect(res.status).toBe(200);
     expect(res.body.result?.isError).not.toBe(true);
@@ -63,7 +63,7 @@ describe("MCP Conversation credential auth", () => {
   it("rejects when Bot header does not match the credential Bot", async () => {
     const a = await createBot(app, "A");
     const b = await createBot(app, "B");
-    const auth = mcpConversationAuth(a.id);
+    const auth = mcpConversationAuth(app, a.id);
     const res = await mcpRpc(
       app,
       "tools/call",

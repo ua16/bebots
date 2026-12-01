@@ -14,6 +14,7 @@ import type {
   RuntimeError,
   RuntimeEvent,
 } from "@bebots/application";
+import { bebotsMcpRuntimeStubs } from "./mcp-runtime-stubs";
 
 export type RunScript = {
   /** Final summary; for conversation runs it becomes the bot reply. */
@@ -103,10 +104,10 @@ export class ScriptedRuntime {
   }
 
   close() {}
-  async registerBebotsMcp() {}
-  async allowlistBebotsMcpSession() {}
-  async stripBebotsMcp() {}
-  async removeBebotsMcpForConversation() {}
+  registerBebotsMcp = bebotsMcpRuntimeStubs.registerBebotsMcp;
+  allowlistBebotsMcpSession = bebotsMcpRuntimeStubs.allowlistBebotsMcpSession;
+  stripBebotsMcp = bebotsMcpRuntimeStubs.stripBebotsMcp;
+  removeBebotsMcpForConversation = bebotsMcpRuntimeStubs.removeBebotsMcpForConversation;
 }
 
 export const OpenCodeRuntime = ScriptedRuntime;

@@ -23,10 +23,6 @@ export interface McpDeps {
   /** Present when durable scheduling is wired; enables the schedule tools. */
   readonly scheduleService?: ScheduleService;
   readonly credentials: ConversationCredentialStore;
-  /**
-   * After soft-recover rotates a credential, refresh the OpenCode remote MCP
-   * registration so the next tool call presents the new bearer.
-   */
   readonly onCredentialRotated?: (binding: {
     conversationId: string;
     botId: string;
@@ -38,6 +34,14 @@ export interface McpHandle {
   readonly handleRequest: (req: Request) => Promise<Response>;
 }
 
+export class CredentialRotationError extends Error {
+  readonly status = 503;
+  constructor(message: string) {
+    super(message);
+    this.name = "CredentialRotationError";
+  }
+}
+
 function bearerToken(req: Request): string | null {
   const auth = req.headers.get("authorization");
   if (!auth) return null;
@@ -47,11 +51,29 @@ function bearerToken(req: Request): string | null {
 
 const CONVERSATION_SCOPE_PREFIX = "conversation:";
 
-export function conversationIdFromAuthInfo(
-  authInfo: { scopes?: string[] } | undefined,
-): string | undefined {
-  const scope = authInfo?.scopes?.find((s) => s.startsWith(CONVERSATION_SCOPE_PREFIX));
-  return scope ? scope.slice(CONVERSATION_SCOPE_PREFIX.length) : undefined;
+async function isSuccessfulToolsCall(req: Request, response: Response): Promise<boolean> {
+  if (req.method !== "POST") return false;
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
+    return false;
+  }
+  if (!body || typeof body !== "object" || (body as { method?: unknown }).method !== "tools/call") {
+    return false;
+  }
+  if (!response.ok) return false;
+  try {
+    const payload = (await response.clone().json()) as {
+      error?: unknown;
+      result?: { isError?: boolean };
+    };
+    if (payload.error) return false;
+    if (payload.result?.isError) return false;
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 const WINDOW_MS = 60_000;
@@ -434,16 +456,20 @@ async function resolveAuthInfo(
 
     const next = deps.credentials.softRecover(token);
     if (!next) return undefined;
-    if (deps.onCredentialRotated) {
-      try {
+    try {
+      if (deps.onCredentialRotated) {
         await deps.onCredentialRotated({
           conversationId: next.conversationId,
           botId: next.botId,
           credential: next.token,
         });
-      } catch {
-        /* best-effort OpenCode refresh */
       }
+      deps.credentials.commitSoftRecover(token);
+    } catch (error) {
+      deps.credentials.rollbackSoftRecover(token, next.token);
+      throw new CredentialRotationError(
+        error instanceof Error ? error.message : "Failed to refresh Conversation MCP registration",
+      );
     }
     return {
       token: next.token,
@@ -452,7 +478,6 @@ async function resolveAuthInfo(
     };
   }
 
-  deps.credentials.touch(token);
   return {
     token,
     clientId: resolved.botId,
@@ -463,7 +488,16 @@ async function resolveAuthInfo(
 export async function createMcpServer(deps: McpDeps): Promise<McpHandle> {
   return {
     handleRequest: async (req: Request) => {
-      const authInfo = await resolveAuthInfo(deps, req);
+      const requestForMethod = req.clone();
+      let authInfo: { token: string; clientId: string; scopes: string[] } | undefined;
+      try {
+        authInfo = await resolveAuthInfo(deps, req);
+      } catch (error) {
+        if (error instanceof CredentialRotationError) {
+          return Response.json({ error: error.message }, { status: error.status });
+        }
+        throw error;
+      }
       const server = buildServer(deps);
       const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: true });
       await server.connect(transport);
@@ -472,6 +506,9 @@ export async function createMcpServer(deps: McpDeps): Promise<McpHandle> {
         await transport.close();
       } catch {
         /* ignore */
+      }
+      if (authInfo && (await isSuccessfulToolsCall(requestForMethod, response))) {
+        deps.credentials.touch(authInfo.token);
       }
       return response;
     },

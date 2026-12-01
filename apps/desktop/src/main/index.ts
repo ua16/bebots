@@ -73,6 +73,7 @@ let closeServer: (() => void) | null = null;
 let runtimeInstance: (AgentRuntime & { close(): void }) | null = null;
 let indexerInstance: WorkspaceIndexer | null = null;
 let sessionSweepInterval: ReturnType<typeof setInterval> | null = null;
+let credentialReapInterval: ReturnType<typeof setInterval> | null = null;
 let scheduleTickInterval: ReturnType<typeof setInterval> | null = null;
 let apiEndpoint: { url: string; token: string } | null = null;
 let apiPort: number | null = null;
@@ -429,8 +430,6 @@ async function setupBotService(): Promise<void> {
   const writeBotMcpConfig = async (botId: string) => {
     const home = workspace.homePath(asBotId(botId));
     fsMod.mkdirSync(home, { recursive: true });
-    // ADR 0003: Conversation MCP servers are registered dynamically per run —
-    // do not pin a shared instance bearer in opencode.json.
     const cfg = { mcp: { servers: {} as Record<string, never> } };
     fsMod.writeFileSync(pathMod.join(home, "opencode.json"), JSON.stringify(cfg, null, 2), "utf8");
   };
@@ -473,6 +472,23 @@ async function setupBotService(): Promise<void> {
     },
     60 * 60 * 1000,
   );
+
+  const reapExpiredConversationCredentials = () => {
+    const removed = conversationCredentials.reapExpired();
+    const seen = new Set<string>();
+    for (const binding of removed) {
+      const key = `${binding.conversationId}\0${binding.botId}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (conversationCredentials.hasLive(binding.conversationId, binding.botId)) continue;
+      const remove = runtime.removeBebotsMcpForConversation?.bind(runtime);
+      if (!remove) continue;
+      void remove(workspace.homePath(asBotId(binding.botId)), binding.conversationId).catch(
+        () => undefined,
+      );
+    }
+  };
+  credentialReapInterval = setInterval(reapExpiredConversationCredentials, 60 * 60 * 1000);
 
   // PLAN §9: durable scheduling — recover stale occurrences and fire due
   // schedules at startup, then tick every 30s while the app runs. Schedules
@@ -699,9 +715,6 @@ async function setupBotService(): Promise<void> {
         return;
       }
 
-      // Auth: frozen quirks for the HTTP API. `/mcp` uses Conversation
-      // credentials (ADR 0003), validated inside the MCP handler — not the
-      // instance API token.
       if (pathname !== "/mcp") {
         const auth = req.headers.authorization;
         if (auth && auth !== `Bearer ${token}` && auth !== token) {
@@ -792,7 +805,6 @@ async function setupBotService(): Promise<void> {
   const existingBots = await Effect.runPromise(service.listBots(false));
   for (const b of existingBots) {
     await ensureBotSetup(String(b.id));
-    // ADR 0003: drop any leftover bebots MCP regs from a previous process.
     try {
       await runtime.stripBebotsMcp(workspace.homePath(b.id));
     } catch {
@@ -886,6 +898,10 @@ app.on("before-quit", () => {
   if (sessionSweepInterval !== null) {
     clearInterval(sessionSweepInterval);
     sessionSweepInterval = null;
+  }
+  if (credentialReapInterval !== null) {
+    clearInterval(credentialReapInterval);
+    credentialReapInterval = null;
   }
   if (scheduleTickInterval !== null) {
     clearInterval(scheduleTickInterval);

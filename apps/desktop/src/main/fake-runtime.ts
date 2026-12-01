@@ -7,6 +7,7 @@
 //
 // Every run succeeds immediately with stable ids.
 import { Effect, Stream } from "effect";
+import { bebotsMcpRuntimeStubs } from "./mcp-runtime-stubs";
 
 export class FakeRuntime {
   readonly id = "fake";
@@ -31,10 +32,10 @@ export class FakeRuntime {
     return Effect.succeed({ exitCode: 0, summary: "ok", sessionId: "sess-1" });
   }
   close() {}
-  async registerBebotsMcp() {}
-  async allowlistBebotsMcpSession() {}
-  async stripBebotsMcp() {}
-  async removeBebotsMcpForConversation() {}
+  registerBebotsMcp = bebotsMcpRuntimeStubs.registerBebotsMcp;
+  allowlistBebotsMcpSession = bebotsMcpRuntimeStubs.allowlistBebotsMcpSession;
+  stripBebotsMcp = bebotsMcpRuntimeStubs.stripBebotsMcp;
+  removeBebotsMcpForConversation = bebotsMcpRuntimeStubs.removeBebotsMcpForConversation;
 }
 
 // The part of the `@bebots/runtime-opencode` module surface the app imports

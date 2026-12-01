@@ -279,7 +279,6 @@ export class OpenCodeRuntime implements AgentRuntime {
       : (json as T);
   }
 
-  /** Register or replace a remote bebots MCP server for a bot home directory. */
   async registerBebotsMcp(input: {
     directory: string;
     conversationId: string;
@@ -307,7 +306,6 @@ export class OpenCodeRuntime implements AgentRuntime {
     );
   }
 
-  /** Allow only this Conversation's bebots MCP server on the OpenCode session. */
   async allowlistBebotsMcpSession(input: {
     sessionId: string;
     directory: string;
@@ -329,7 +327,6 @@ export class OpenCodeRuntime implements AgentRuntime {
     );
   }
 
-  /** Remove bebots / bebots-* MCP registrations for a bot home (startup / delete). */
   async stripBebotsMcp(directory: string): Promise<void> {
     const server = await this.ensureServer();
     let status: Record<string, unknown> = {};
@@ -737,10 +734,9 @@ export class OpenCodeRuntime implements AgentRuntime {
               conversationId: request.mcp.conversationId,
             });
           } catch (e) {
-            state.events.push({
-              _tag: "progress",
-              message: `Conversation MCP registration failed (${e instanceof Error ? e.message : String(e)}) — continuing without refreshed MCP binding.`,
-            });
+            const message = `Conversation MCP registration failed (${e instanceof Error ? e.message : String(e)})`;
+            await self.finishRun(server, state, "failed", message);
+            return { runId, ...(sessionId !== undefined ? { sessionId } : {}) };
           }
         }
 
