@@ -64,9 +64,7 @@ export class ConversationCredentialStore {
    * `expired: false`. Tombstones (past TTL) return `expired: true` so the
    * caller can soft-recover. Unknown tokens return null.
    */
-  resolve(
-    token: string,
-  ): (ConversationCredentialBinding & { readonly expired: boolean }) | null {
+  resolve(token: string): (ConversationCredentialBinding & { readonly expired: boolean }) | null {
     const binding = this.byToken.get(token);
     if (!binding) return null;
     const expired = this.clock.now() >= binding.expiresAt;

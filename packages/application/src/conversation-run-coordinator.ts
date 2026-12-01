@@ -109,10 +109,7 @@ export class ConversationRunCoordinator implements ConversationReplyRecorder {
   private readonly clock: Clock;
   private readonly attachmentService: AttachmentService | undefined;
   private readonly onConversationDeleted:
-    | ((
-        conversationId: string,
-        participants: readonly string[],
-      ) => Effect.Effect<void, never>)
+    | ((conversationId: string, participants: readonly string[]) => Effect.Effect<void, never>)
     | undefined;
   private readonly hopCounts = new Map<string, number>();
 
