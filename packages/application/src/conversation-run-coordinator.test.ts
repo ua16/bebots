@@ -183,6 +183,9 @@ function makeWorkspace(options?: {
         }
         return Effect.void;
       }),
+    copyHomeFileToSentFiles: () => Effect.succeed({ savedName: "file", size: 0 }),
+    readSentFile: () => Effect.succeed(null),
+    removeSentConversationDir: () => Effect.void,
   };
 }
 

@@ -116,6 +116,9 @@ describe("RunService", () => {
       readReceivedFile: () => Effect.succeed(null),
       removeReceivedFile: () => Effect.succeed(false),
       removeReceivedConversationDir: () => Effect.void,
+      copyHomeFileToSentFiles: () => Effect.succeed({ savedName: "file", size: 0 }),
+      readSentFile: () => Effect.succeed(null),
+      removeSentConversationDir: () => Effect.void,
     };
     const runtime: AgentRuntime = {
       id: "fake",
@@ -230,6 +233,9 @@ describe("RunService", () => {
       readReceivedFile: () => Effect.succeed(null),
       removeReceivedFile: () => Effect.succeed(false),
       removeReceivedConversationDir: () => Effect.void,
+      copyHomeFileToSentFiles: () => Effect.succeed({ savedName: "file", size: 0 }),
+      readSentFile: () => Effect.succeed(null),
+      removeSentConversationDir: () => Effect.void,
     };
     const runtime: AgentRuntime = {
       id: "fake",
@@ -298,6 +304,9 @@ describe("RunService", () => {
       readReceivedFile: () => Effect.succeed(null),
       removeReceivedFile: () => Effect.succeed(false),
       removeReceivedConversationDir: () => Effect.void,
+      copyHomeFileToSentFiles: () => Effect.succeed({ savedName: "file", size: 0 }),
+      readSentFile: () => Effect.succeed(null),
+      removeSentConversationDir: () => Effect.void,
     };
     const runtime: AgentRuntime = {
       id: "fake",
@@ -348,6 +357,9 @@ describe("RunService", () => {
       readReceivedFile: () => Effect.succeed(null),
       removeReceivedFile: () => Effect.succeed(false),
       removeReceivedConversationDir: () => Effect.void,
+      copyHomeFileToSentFiles: () => Effect.succeed({ savedName: "file", size: 0 }),
+      readSentFile: () => Effect.succeed(null),
+      removeSentConversationDir: () => Effect.void,
     };
     const runtime: AgentRuntime = {
       id: "fake",
@@ -415,6 +427,9 @@ describe("RunService", () => {
       readReceivedFile: () => Effect.succeed(null),
       removeReceivedFile: () => Effect.succeed(false),
       removeReceivedConversationDir: () => Effect.void,
+      copyHomeFileToSentFiles: () => Effect.succeed({ savedName: "file", size: 0 }),
+      readSentFile: () => Effect.succeed(null),
+      removeSentConversationDir: () => Effect.void,
     };
     let cancelled = false;
     const runtime: AgentRuntime = {
@@ -511,6 +526,9 @@ describe("RunService", () => {
       readReceivedFile: () => Effect.succeed(null),
       removeReceivedFile: () => Effect.succeed(false),
       removeReceivedConversationDir: () => Effect.void,
+      copyHomeFileToSentFiles: () => Effect.succeed({ savedName: "file", size: 0 }),
+      readSentFile: () => Effect.succeed(null),
+      removeSentConversationDir: () => Effect.void,
     };
     const runtime: AgentRuntime = {
       id: "fake",
@@ -607,6 +625,9 @@ function makeWorkspace(): BotWorkspace {
     readReceivedFile: () => Effect.succeed(null),
     removeReceivedFile: () => Effect.succeed(false),
     removeReceivedConversationDir: () => Effect.void,
+    copyHomeFileToSentFiles: () => Effect.succeed({ savedName: "file", size: 0 }),
+    readSentFile: () => Effect.succeed(null),
+    removeSentConversationDir: () => Effect.void,
   };
 }
 
@@ -955,6 +976,9 @@ describe("RunService session scoping", () => {
       readReceivedFile: () => Effect.succeed(null),
       removeReceivedFile: () => Effect.succeed(false),
       removeReceivedConversationDir: () => Effect.void,
+      copyHomeFileToSentFiles: () => Effect.succeed({ savedName: "file", size: 0 }),
+      readSentFile: () => Effect.succeed(null),
+      removeSentConversationDir: () => Effect.void,
     };
     const requests: RunRequest[] = [];
     const runtime: AgentRuntime = {
@@ -1073,6 +1097,9 @@ describe("RunService session scoping", () => {
       readReceivedFile: () => Effect.succeed(null),
       removeReceivedFile: () => Effect.succeed(false),
       removeReceivedConversationDir: () => Effect.void,
+      copyHomeFileToSentFiles: () => Effect.succeed({ savedName: "file", size: 0 }),
+      readSentFile: () => Effect.succeed(null),
+      removeSentConversationDir: () => Effect.void,
     };
     const form: Form = {
       id: asFormId("frm_1"),

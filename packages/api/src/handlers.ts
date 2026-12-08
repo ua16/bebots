@@ -369,6 +369,7 @@ export const makeRoutes = (deps: ApiDeps) => {
                 conversationId: params.id,
                 botId: query.botId,
                 savedName: params.fileName,
+                origin: query.origin ?? "user",
               })
               .pipe(Effect.mapError(mapError));
             return HttpServerResponse.uint8Array(file.bytes, {

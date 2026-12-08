@@ -103,8 +103,9 @@ export async function downloadAttachment(
   botId: string,
   savedName: string,
   downloadName: string,
+  origin: "user" | "bot" = "user",
 ): Promise<void> {
-  const url = `${endpoint.url}/api/v1/conversations/${encodeURIComponent(conversationId)}/attachments/${encodeURIComponent(savedName)}?botId=${encodeURIComponent(botId)}`;
+  const url = `${endpoint.url}/api/v1/conversations/${encodeURIComponent(conversationId)}/attachments/${encodeURIComponent(savedName)}?botId=${encodeURIComponent(botId)}&origin=${encodeURIComponent(origin)}`;
   const res = await fetch(url, {
     headers: { Authorization: `Bearer ${endpoint.token}` },
   });

@@ -1,5 +1,6 @@
 import { Effect } from "effect";
 import {
+  copyFileSync,
   existsSync,
   mkdirSync,
   readdirSync,
@@ -13,7 +14,7 @@ import {
 import type { Dirent } from "node:fs";
 import { basename, extname, join, normalize, relative, resolve } from "node:path";
 import type { BotId } from "@bebots/domain";
-import { sanitizeAttachmentFileName } from "@bebots/domain";
+import { MAX_ATTACHMENT_BYTES, sanitizeAttachmentFileName } from "@bebots/domain";
 import type { BotWorkspace, FileIndexRepository, FileIndexSearchHit } from "@bebots/application";
 import { WorkspaceError } from "@bebots/application";
 import type { RepositoryError } from "@bebots/application";
@@ -161,7 +162,88 @@ export function createNodeBotWorkspace(options: CreateWorkspaceOptions): BotWork
             ? cause
             : new WorkspaceError("Failed to remove received conversation directory", cause),
       }),
+    copyHomeFileToSentFiles: (botId, conversationId, relativePath) =>
+      Effect.try({
+        try: () => {
+          assertSafeId(botId);
+          assertSafeSegment(conversationId, "conversation id");
+          const home = join(botsRoot, botId);
+          if (!existsSync(home)) {
+            throw new WorkspaceError("Bot home does not exist");
+          }
+          const source = resolveHomeRelativePath(home, relativePath);
+          const sourceStat = statSync(source);
+          if (!sourceStat.isFile()) {
+            throw new WorkspaceError("Path is not a file");
+          }
+          if (sourceStat.size > MAX_ATTACHMENT_BYTES) {
+            throw new WorkspaceError(`File exceeds ${MAX_ATTACHMENT_BYTES} byte limit`);
+          }
+          const dir = join(botsRoot, botId, "sentFiles", conversationId);
+          ensureDir(dir);
+          const savedName = uniquifyFileName(dir, basename(source));
+          copyFileSync(source, join(dir, savedName));
+          return { savedName, size: sourceStat.size };
+        },
+        catch: (cause) =>
+          cause instanceof WorkspaceError
+            ? cause
+            : new WorkspaceError("Failed to copy file to sentFiles", cause),
+      }),
+    readSentFile: (botId, conversationId, savedName) =>
+      Effect.try({
+        try: () => {
+          assertSafeId(botId);
+          assertSafeSegment(conversationId, "conversation id");
+          assertSafeSegment(savedName, "file name");
+          const path = join(botsRoot, botId, "sentFiles", conversationId, savedName);
+          if (!existsSync(path)) return null;
+          const bytes = new Uint8Array(readFileSync(path));
+          return { savedName, size: bytes.byteLength, bytes };
+        },
+        catch: (cause) =>
+          cause instanceof WorkspaceError
+            ? cause
+            : new WorkspaceError("Failed to read sent file", cause),
+      }),
+    removeSentConversationDir: (botId, conversationId) =>
+      Effect.try({
+        try: () => {
+          assertSafeId(botId);
+          assertSafeSegment(conversationId, "conversation id");
+          const dir = join(botsRoot, botId, "sentFiles", conversationId);
+          if (!existsSync(dir)) return;
+          rmSync(dir, { recursive: true, force: true });
+        },
+        catch: (cause) =>
+          cause instanceof WorkspaceError
+            ? cause
+            : new WorkspaceError("Failed to remove sent conversation directory", cause),
+      }),
   };
+}
+
+function resolveHomeRelativePath(home: string, relativePath: string): string {
+  const trimmed = relativePath.trim();
+  if (trimmed.length === 0) {
+    throw new WorkspaceError("Path is empty");
+  }
+  if (trimmed.includes("\0")) {
+    throw new WorkspaceError("Unsafe path");
+  }
+  const withoutDot = trimmed.replace(/^\.\//, "");
+  const candidate = resolve(home, withoutDot);
+  const realHome = realpathSync(home);
+  let realCandidate: string;
+  try {
+    realCandidate = realpathSync(candidate);
+  } catch {
+    throw new WorkspaceError("File not found");
+  }
+  if (realCandidate !== realHome && !(realCandidate + "/").startsWith(realHome + "/")) {
+    throw new WorkspaceError("Path escapes bot home");
+  }
+  return realCandidate;
 }
 
 function assertSafeSegment(value: string, label: string): void {

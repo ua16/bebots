@@ -3,6 +3,7 @@ import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/
 import { z } from "zod";
 import { Effect } from "effect";
 import type {
+  AttachmentService,
   BotRepository,
   ConversationCredentialStore,
   ConversationRunCoordinator,
@@ -12,12 +13,18 @@ import type {
   TaskService,
 } from "@bebots/application";
 import type { Run, Schedule } from "@bebots/domain";
-import { asBotId, nextScheduleFire, validateScheduleTrigger } from "@bebots/domain";
+import {
+  asBotId,
+  encodeAttachmentMarker,
+  nextScheduleFire,
+  validateScheduleTrigger,
+} from "@bebots/domain";
 
 export interface McpDeps {
   readonly botRepo: BotRepository;
   readonly conversationCoordinator: ConversationRunCoordinator;
   readonly conversationService: ConversationService;
+  readonly attachmentService: AttachmentService;
   readonly runService?: RunService;
   readonly taskService: TaskService;
   /** Present when durable scheduling is wired; enables the schedule tools. */
@@ -50,6 +57,13 @@ function bearerToken(req: Request): string | null {
 }
 
 const CONVERSATION_SCOPE_PREFIX = "conversation:";
+
+function conversationIdFromAuth(authInfo: { scopes?: string[] } | undefined): string | null {
+  const scope = authInfo?.scopes?.find((entry) => entry.startsWith(CONVERSATION_SCOPE_PREFIX));
+  if (!scope) return null;
+  const conversationId = scope.slice(CONVERSATION_SCOPE_PREFIX.length).trim();
+  return conversationId.length > 0 ? conversationId : null;
+}
 
 async function isSuccessfulToolsCall(req: Request, response: Response): Promise<boolean> {
   if (req.method !== "POST") return false;
@@ -94,7 +108,14 @@ function allowSend(botId: string): boolean {
 }
 
 function buildServer(deps: McpDeps): McpServer {
-  const { botRepo, conversationCoordinator, runService, taskService, scheduleService } = deps;
+  const {
+    botRepo,
+    conversationCoordinator,
+    attachmentService,
+    runService,
+    taskService,
+    scheduleService,
+  } = deps;
   const server = new McpServer({ name: "bebots", version: "1.0.0" });
 
   server.registerTool(
@@ -104,6 +125,72 @@ function buildServer(deps: McpDeps): McpServer {
       const bots = await Effect.runPromise(botRepo.findAll());
       const payload = bots.map((b) => ({ id: String(b.id), name: b.name, status: b.status }));
       return { content: [{ type: "text", text: JSON.stringify(payload) }] };
+    },
+  );
+
+  server.registerTool(
+    "send_file_to_user",
+    {
+      description:
+        "Copy a file from your bot home into this conversation's sentFiles folder and attach it for the user to download. Path is relative to your home (e.g. ./report.pdf). The conversation is the one bound to this MCP credential.",
+      inputSchema: {
+        path: z.string().describe("Path to a file under your bot home, relative to the home directory"),
+      },
+    },
+    async (args, extra) => {
+      const callerId = extra.authInfo?.clientId;
+      if (!callerId) {
+        return { content: [{ type: "text", text: "Missing caller identity" }], isError: true };
+      }
+      const conversationId = conversationIdFromAuth(extra.authInfo);
+      if (!conversationId) {
+        return {
+          content: [{ type: "text", text: "Missing conversation binding on credential" }],
+          isError: true,
+        };
+      }
+      try {
+        const stored = await Effect.runPromise(
+          attachmentService.sendFileToUser({
+            botId: callerId,
+            conversationId,
+            path: args.path,
+          }),
+        );
+        await Effect.runPromise(
+          conversationCoordinator.recordSystemMarker(
+            conversationId,
+            encodeAttachmentMarker({
+              fileName: stored.fileName,
+              savedName: stored.savedName,
+              relativePath: stored.relativePath,
+              size: stored.size,
+              contentType: stored.contentType,
+              botId: stored.botId,
+              conversationId: stored.conversationId,
+              origin: "bot",
+            }),
+          ),
+        );
+        return {
+          content: [
+            {
+              type: "text",
+              text: JSON.stringify({
+                conversationId: stored.conversationId,
+                fileName: stored.fileName,
+                savedName: stored.savedName,
+                relativePath: stored.relativePath,
+                size: stored.size,
+                contentType: stored.contentType,
+              }),
+            },
+          ],
+        };
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        return { content: [{ type: "text", text: message }], isError: true };
+      }
     },
   );
 

@@ -216,6 +216,7 @@ const AttachmentResponse = Schema.Struct({
   relativePath: Schema.String,
   size: Schema.Number,
   contentType: Schema.String,
+  origin: Schema.optional(Schema.Literals(["user", "bot"])),
 });
 
 const AttachmentFileParams = Schema.Struct({
@@ -225,6 +226,7 @@ const AttachmentFileParams = Schema.Struct({
 
 const AttachmentBotQuery = Schema.Struct({
   botId: Schema.String,
+  origin: Schema.optional(Schema.Literals(["user", "bot"])),
 });
 
 const TaskBody = Schema.Struct({

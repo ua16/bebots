@@ -85,6 +85,7 @@ describe("MessageThread ask markers", () => {
               contentType: "application/pdf",
               botId: "bot-1",
               conversationId: "c1",
+              origin: "user",
             }),
             createdAt: 2,
           },
@@ -100,7 +101,44 @@ describe("MessageThread ask markers", () => {
     );
     expect(screen.queryByText("You")).toBeNull();
     const chip = screen.getByTestId("attachment-marker");
+    expect(chip.getAttribute("data-origin")).toBe("user");
+    expect(chip.className).toContain("message-attachment-chip-user");
     expect(chip.textContent).toContain("report.pdf");
     expect(chip.textContent).toContain("2.0 KB");
+  });
+
+  it("aligns bot-origin attachment chips on the bot side", () => {
+    render(
+      <MessageThread
+        messages={[
+          {
+            id: "m1",
+            conversationId: "c1",
+            senderType: "system",
+            content: encodeAttachmentMarker({
+              fileName: "out.txt",
+              savedName: "out.txt",
+              relativePath: "./sentFiles/c1/out.txt",
+              size: 4,
+              contentType: "text/plain",
+              botId: "bot-1",
+              conversationId: "c1",
+              origin: "bot",
+            }),
+            createdAt: 1,
+          },
+        ]}
+        hasActiveConversation
+        bots={[]}
+        pendingReply={false}
+        typingLabel=""
+        threadNotice={null}
+        emptyHintBotName="Bot"
+        endRef={createRef()}
+      />,
+    );
+    const chip = screen.getByTestId("attachment-marker");
+    expect(chip.getAttribute("data-origin")).toBe("bot");
+    expect(chip.className).toContain("message-attachment-chip-bot");
   });
 });

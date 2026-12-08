@@ -212,6 +212,7 @@ describe("attachment markers", () => {
       contentType: "text/plain",
       botId: "bot-1",
       conversationId: "conv-1",
+      origin: "user",
     });
     expect(parseAttachmentMarker(encoded)).toEqual({
       kind: "attachment",
@@ -222,10 +223,25 @@ describe("attachment markers", () => {
       contentType: "text/plain",
       botId: "bot-1",
       conversationId: "conv-1",
+      origin: "user",
     });
     expect(attachmentPromptNote("./receivedFiles/conv-1/notes-1.txt")).toContain(
       "./receivedFiles/conv-1/notes-1.txt",
     );
+  });
+
+  it("defaults missing origin to user", () => {
+    const legacy = JSON.stringify({
+      kind: "attachment",
+      fileName: "notes.txt",
+      savedName: "notes.txt",
+      relativePath: "./receivedFiles/conv-1/notes.txt",
+      size: 1,
+      contentType: "text/plain",
+      botId: "bot-1",
+      conversationId: "conv-1",
+    });
+    expect(parseAttachmentMarker(legacy)?.origin).toBe("user");
   });
 
   it("sanitizes path-like names", () => {

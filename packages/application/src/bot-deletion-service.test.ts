@@ -355,6 +355,9 @@ function makeWorkspace(stores: Stores, log: string[]): BotWorkspace {
     readReceivedFile: () => Effect.succeed(null),
     removeReceivedFile: () => Effect.succeed(false),
     removeReceivedConversationDir: () => Effect.void,
+    copyHomeFileToSentFiles: () => Effect.succeed({ savedName: "file", size: 0 }),
+    readSentFile: () => Effect.succeed(null),
+    removeSentConversationDir: () => Effect.void,
   };
 }
 

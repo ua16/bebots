@@ -8,6 +8,10 @@ Local multi-bot desktop app: humans and bots talk in conversations; bots run age
 A durable chat among participants (human and/or bots), with its own message history and attachments.
 _Avoid_: Thread (UI shorthand only; not the domain name)
 
+**Attachment**:
+A conversation file deposit under a bot home — user uploads in `receivedFiles/`, bot sends via MCP in `sentFiles/` — recorded as a system marker with `origin: user | bot`.
+_Avoid_: Upload, document (when meaning the persisted chat file)
+
 **Bot**:
 A named agent participant with its own home directory, persona, and runtime configuration.
 _Avoid_: Agent, assistant (when referring to the persisted bebots entity)

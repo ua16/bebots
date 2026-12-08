@@ -41,6 +41,9 @@ describe("BotService", () => {
       readReceivedFile: () => Effect.succeed(null),
       removeReceivedFile: () => Effect.succeed(false),
       removeReceivedConversationDir: () => Effect.void,
+      copyHomeFileToSentFiles: () => Effect.succeed({ savedName: "file", size: 0 }),
+      readSentFile: () => Effect.succeed(null),
+      removeSentConversationDir: () => Effect.void,
     };
     const clock: Clock = { now: () => 42 };
     const ids: IdGenerator = { generate: () => "bot-1" };
@@ -83,6 +86,9 @@ describe("BotService", () => {
       readReceivedFile: () => Effect.succeed(null),
       removeReceivedFile: () => Effect.succeed(false),
       removeReceivedConversationDir: () => Effect.void,
+      copyHomeFileToSentFiles: () => Effect.succeed({ savedName: "file", size: 0 }),
+      readSentFile: () => Effect.succeed(null),
+      removeSentConversationDir: () => Effect.void,
     };
     const service = new BotService({
       repo,

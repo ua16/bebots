@@ -316,6 +316,7 @@ export class ConversationRunCoordinator implements ConversationReplyRecorder {
                 contentType: attachment.contentType,
                 botId: attachment.botId,
                 conversationId: String(conversation.id),
+                origin: "user",
               }),
               senderType: "system",
             });
