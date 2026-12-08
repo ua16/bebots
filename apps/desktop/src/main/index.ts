@@ -1,5 +1,6 @@
 import { app, BrowserWindow, ipcMain, session } from "electron";
-import { join } from "node:path";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import {
   createServer,
@@ -18,12 +19,14 @@ import {
   createSqliteMessageRepository,
   createSqliteConversationSessionRepository,
   createSqliteFileIndexRepository,
+  createSqliteMemoryOriginRepository,
   createSqliteTaskRepository,
   createSqliteScheduleRepository,
   createSqliteActivityRepository,
   createSqliteSettingsRepository,
 } from "@bebots/persistence";
 import {
+  ActiveConversationSessionRegistry,
   AppSettingsService,
   AttachmentService,
   BotService,
@@ -37,6 +40,8 @@ import {
   ScheduleService,
   ActivityService,
   LiveEventBus,
+  createFsDreamingTranscriptWriter,
+  resolveDreamingPrompt,
   withLiveActivityPublishing,
   withLiveConversationPublishing,
   withLiveMessagePublishing,
@@ -230,6 +235,8 @@ async function setupBotService(): Promise<void> {
   const messageRepo = withLiveMessagePublishing(createSqliteMessageRepository(db), liveEvents);
   const conversationSessionRepo = createSqliteConversationSessionRepository(db);
   const fileIndexRepo = createSqliteFileIndexRepository(db);
+  const memoryOriginRepo = createSqliteMemoryOriginRepository(db);
+  const activeConversationSessions = new ActiveConversationSessionRegistry();
   const taskRepo = createSqliteTaskRepository(db);
   const activityRepo = withLiveActivityPublishing(createSqliteActivityRepository(db), liveEvents);
 
@@ -248,7 +255,13 @@ async function setupBotService(): Promise<void> {
 
   // PLAN §5: the workspace service owns the filesystem watcher that indexes
   // direct writes; index storage lives in the file_index repository.
-  const indexer = createWorkspaceIndexer({ workspace, fileIndexRepo });
+  // ADR 0005: Memory file changes attribute to the Bot's active ConversationSession.
+  const indexer = createWorkspaceIndexer({
+    workspace,
+    fileIndexRepo,
+    memoryOrigins: memoryOriginRepo,
+    activeConversationSessions,
+  });
   indexerInstance = indexer;
   indexer.begin();
 
@@ -302,6 +315,7 @@ async function setupBotService(): Promise<void> {
     settings: settingsService,
     conversationCredentials,
     mcpServerUrl: () => (apiEndpoint ? `${apiEndpoint.url}/mcp` : undefined),
+    activeConversationSessions,
   });
   // Completes the reply loop: human messages in a bot conversation trigger a
   // run for a participant bot, resuming the stored session.
@@ -341,6 +355,17 @@ async function setupBotService(): Promise<void> {
   // and durable run enqueueing; runs carry trigger type "schedule" and are
   // attributed back to their occurrence via the run-result hook.
   const scheduleRepo = withLiveSchedulePublishing(createSqliteScheduleRepository(db), liveEvents);
+  const dreamingTranscripts = createFsDreamingTranscriptWriter({
+    workspace,
+    writeFile: (absolutePath, content) => {
+      writeFileSync(absolutePath, content, "utf8");
+    },
+    mkdirp: (absoluteDir) => {
+      mkdirSync(absoluteDir, { recursive: true });
+    },
+    dirname,
+    join,
+  });
   const scheduleService = new ScheduleService({
     scheduleRepo,
     botRepo: repo,
@@ -354,6 +379,20 @@ async function setupBotService(): Promise<void> {
     ids: { generate: () => randomUUID() },
     // Debug logging for schedule creation and scheduler runs (--show-scheduling-logs).
     showSchedulingLogs,
+    resolveDreamingPrompt: (botId, storedPrompt) =>
+      resolveDreamingPrompt(
+        {
+          memoryOrigins: memoryOriginRepo,
+          sessions: conversationSessionRepo,
+          messages: {
+            listMessages: (conversationId) => conversationService.listMessages(conversationId),
+          },
+          transcripts: dreamingTranscripts,
+          clock: { now: () => Date.now() },
+        },
+        botId,
+        storedPrompt,
+      ),
   });
   runService.setScheduleResults(scheduleService);
 
@@ -367,6 +406,7 @@ async function setupBotService(): Promise<void> {
     sessionRepo: conversationSessionRepo,
     taskRepo,
     fileIndex: fileIndexRepo,
+    memoryOrigins: memoryOriginRepo,
     activity: activityRepo,
     workspace,
     runService,
@@ -423,6 +463,7 @@ async function setupBotService(): Promise<void> {
       "- send_message(target_bot_id, content): send a message to another bot; returns the bot's reply result. Messages you send to the same bot while working on your task are delivered to the bot's same thread and session, so you can have a multi-turn exchange; the linkage ends once you reply to the user",
       "- create_task(assignee, description): delegate work to another bot",
       "- schedule_run(prompt, every_minutes | at | cron, bot_id?, conversation_id?): schedule a bot run to fire later (while the app is running); the prompt is passed to a session at the trigger time. Each schedule gets its own thread with the user — when it fires, the run happens in that conversation and your result is posted there as your reply (the user can respond in the thread); pass conversation_id to post into an existing thread instead. Use list_schedules/cancel_schedule(schedule_id) to manage your schedules",
+      "Memory: durable facts you need to remember later go under ./memory/ (you own the file layout). Longer topic writeups may go under ./notes/. Memory is not injected into your context automatically — read ./memory/ when you need it.",
       "Other bots:",
       roster || "(none)",
       "You may also include @botId in a reply to route a message.",
@@ -461,6 +502,7 @@ async function setupBotService(): Promise<void> {
   const ensureBotSetup = async (botId: string) => {
     await writeBotMcpConfig(botId);
     await injectProtocol(botId);
+    await Effect.runPromise(scheduleService.ensureDreamingSchedule(botId));
   };
 
   closeDb = () => db.close();

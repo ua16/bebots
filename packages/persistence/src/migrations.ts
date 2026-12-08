@@ -291,6 +291,25 @@ const MIGRATIONS: readonly Migration[] = [
       }
     },
   },
+  {
+    version: 19,
+    name: "memory_origins",
+    sql: `
+      CREATE TABLE IF NOT EXISTS memory_origins (
+        bot_id TEXT NOT NULL,
+        path TEXT NOT NULL,
+        conversation_session_id TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        dreamed_at INTEGER,
+        PRIMARY KEY (bot_id, path)
+      );
+      CREATE INDEX IF NOT EXISTS idx_memory_origins_bot_pending
+        ON memory_origins (bot_id, dreamed_at, updated_at);
+      CREATE INDEX IF NOT EXISTS idx_memory_origins_session
+        ON memory_origins (conversation_session_id);
+    `,
+  },
 ];
 
 export function migrate(db: SqliteDatabase, now: () => number = () => Date.now()): void {

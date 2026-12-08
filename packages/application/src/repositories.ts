@@ -164,6 +164,38 @@ export interface FileIndexRepository {
   ) => Effect.Effect<readonly FileIndexSearchHit[], RepositoryError>;
 }
 
+/** Observational link: a Memory file under a Bot home ↔ ConversationSession that was active when it changed. */
+export interface MemoryOrigin {
+  readonly botId: BotId;
+  /** Path relative to the Bot home, e.g. `memory/facts.md`. */
+  readonly path: string;
+  readonly conversationSessionId: ConversationSessionId;
+  readonly createdAt: number;
+  readonly updatedAt: number;
+  /** When this origin was last included in a Dreaming prompt; null if never. */
+  readonly dreamedAt: number | null;
+}
+
+export interface MemoryOriginRepository {
+  readonly upsert: (origin: MemoryOrigin) => Effect.Effect<MemoryOrigin, RepositoryError>;
+  readonly findByBotAndPath: (
+    botId: BotId,
+    path: string,
+  ) => Effect.Effect<MemoryOrigin | null, RepositoryError>;
+  readonly listByBot: (botId: BotId) => Effect.Effect<readonly MemoryOrigin[], RepositoryError>;
+  /** Origins that changed after their last Dreaming inclusion (or were never dreamed). */
+  readonly listPendingDreaming: (
+    botId: BotId,
+  ) => Effect.Effect<readonly MemoryOrigin[], RepositoryError>;
+  readonly markDreamed: (
+    botId: BotId,
+    paths: readonly string[],
+    dreamedAt: number,
+  ) => Effect.Effect<number, RepositoryError>;
+  readonly remove: (botId: BotId, path: string) => Effect.Effect<void, RepositoryError>;
+  readonly removeByBot: (botId: BotId) => Effect.Effect<number, RepositoryError>;
+}
+
 export interface TaskRepository {
   readonly create: (task: Task) => Effect.Effect<Task, RepositoryError>;
   readonly findById: (id: TaskId) => Effect.Effect<Task | null, RepositoryError>;

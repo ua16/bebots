@@ -14,8 +14,10 @@ import {
   MISSED_RUN_HISTORY_WINDOW_MS,
   MAX_ENQUEUE_ATTEMPTS,
   ScheduleService,
+  scheduleThreadTitle,
   type ScheduleConversationStore,
 } from "./schedule-service.js";
+import { DREAMING_SCHEDULE_PROMPT } from "./dreaming.js";
 import { RunService } from "./run-service.js";
 import { RepositoryError } from "./errors.js";
 import type { AgentRuntime, RunHandle, RunResult, RuntimeEvent } from "./runtime.js";
@@ -724,5 +726,15 @@ describe("ScheduleService", () => {
     await Effect.runPromise(fixture.runService.cancelRun(run.id));
     const occurrence = [...fixture.store.occurrences.values()][0]!;
     expect(occurrence.status).toBe("cancelled");
+  });
+
+  it("ensureDreamingSchedule is idempotent and titles Dreaming threads", async () => {
+    expect(scheduleThreadTitle(DREAMING_SCHEDULE_PROMPT)).toBe("Scheduled: Dreaming");
+    const fixture = makeFixture(undefined, { now: () => 50_000_000 });
+    const first = await Effect.runPromise(fixture.service.ensureDreamingSchedule("bot-1"));
+    const second = await Effect.runPromise(fixture.service.ensureDreamingSchedule("bot-1"));
+    expect(first.id).toBe(second.id);
+    expect(first.prompt).toBe(DREAMING_SCHEDULE_PROMPT);
+    expect(fixture.store.schedules.size).toBe(1);
   });
 });
