@@ -397,6 +397,7 @@ export function App() {
         marker.botId,
         marker.savedName,
         marker.fileName,
+        marker.origin,
       ).catch((e) => pushError(String(e)));
     },
     [endpoint, pushError],

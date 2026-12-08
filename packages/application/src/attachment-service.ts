@@ -3,8 +3,11 @@ import {
   asBotId,
   asConversationId,
   attachmentRelativePath,
+  guessAttachmentContentType,
   MAX_ATTACHMENT_BYTES,
   sanitizeAttachmentFileName,
+  sentAttachmentRelativePath,
+  type AttachmentOrigin,
 } from "@bebots/domain";
 import type { BotId } from "@bebots/domain";
 import type { BotRepository, BotWorkspace } from "./repositories.js";
@@ -19,6 +22,7 @@ export interface StoredAttachment {
   readonly relativePath: string;
   readonly size: number;
   readonly contentType: string;
+  readonly origin: AttachmentOrigin;
 }
 
 export interface AttachmentBytes {
@@ -113,6 +117,7 @@ export class AttachmentService {
             relativePath: attachmentRelativePath(conversationId, stored.savedName),
             size: stored.size,
             contentType: input.contentType.trim() || "application/octet-stream",
+            origin: "user",
           };
           return result;
         }),
@@ -120,10 +125,78 @@ export class AttachmentService {
     );
   }
 
+  sendFileToUser(input: {
+    readonly botId: string;
+    readonly conversationId: string;
+    readonly path: string;
+  }): Effect.Effect<
+    StoredAttachment,
+    NotFoundError | ValidationError | WorkspaceError | RepositoryError
+  > {
+    const workspace = this.workspace;
+    const conversationService = this.conversationService;
+    return Effect.gen(function* () {
+      const conversationId = String(asConversationId(input.conversationId));
+      if (
+        conversationId.includes("/") ||
+        conversationId.includes("\\") ||
+        conversationId.includes("\0")
+      ) {
+        return yield* Effect.fail(new ValidationError("conversationId", "Unsafe conversationId"));
+      }
+      const botId = asBotId(input.botId);
+      const conversation = yield* conversationService.getConversation(conversationId);
+      if (!conversation) {
+        return yield* Effect.fail(new NotFoundError("Conversation", conversationId));
+      }
+      if (!conversation.participants.includes(String(botId))) {
+        return yield* Effect.fail(
+          new ValidationError("conversationId", "Bot is not a participant of this conversation"),
+        );
+      }
+      const path = input.path.trim();
+      if (path.length === 0) {
+        return yield* Effect.fail(new ValidationError("path", "Path is required"));
+      }
+      yield* workspace.ensureHome(botId);
+      const stored = yield* workspace.copyHomeFileToSentFiles(botId, conversationId, path).pipe(
+        Effect.mapError((err) => {
+          if (!(err instanceof WorkspaceError)) return err;
+          const message = err.message;
+          if (
+            message.includes("File not found") ||
+            message.includes("does not exist") ||
+            message.includes("Path is empty") ||
+            message.includes("Path escapes") ||
+            message.includes("Path is not a file") ||
+            message.includes("byte limit") ||
+            message.includes("Unsafe")
+          ) {
+            return new ValidationError("path", message);
+          }
+          return err;
+        }),
+      );
+      const fileName = sanitizeAttachmentFileName(stored.savedName);
+      const result: StoredAttachment = {
+        botId: String(botId),
+        conversationId,
+        fileName,
+        savedName: stored.savedName,
+        relativePath: sentAttachmentRelativePath(conversationId, stored.savedName),
+        size: stored.size,
+        contentType: guessAttachmentContentType(fileName),
+        origin: "bot",
+      };
+      return result;
+    });
+  }
+
   readAttachment(input: {
     readonly conversationId: string;
     readonly botId: string;
     readonly savedName: string;
+    readonly origin?: AttachmentOrigin;
   }): Effect.Effect<AttachmentBytes, NotFoundError | ValidationError | WorkspaceError> {
     const workspace = this.workspace;
     return Effect.gen(function* () {
@@ -133,13 +206,17 @@ export class AttachmentService {
         return yield* Effect.fail(new ValidationError("savedName", "Unsafe savedName"));
       }
       const botId = asBotId(input.botId);
-      const file = yield* workspace.readReceivedFile(botId, conversationId, savedName);
+      const origin = input.origin ?? "user";
+      const file =
+        origin === "bot"
+          ? yield* workspace.readSentFile(botId, conversationId, savedName)
+          : yield* workspace.readReceivedFile(botId, conversationId, savedName);
       if (!file) {
         return yield* Effect.fail(new NotFoundError("Attachment", savedName));
       }
       const result: AttachmentBytes = {
         fileName: file.savedName,
-        contentType: "application/octet-stream",
+        contentType: guessAttachmentContentType(file.savedName),
         size: file.size,
         bytes: file.bytes,
       };
@@ -209,6 +286,7 @@ export class AttachmentService {
           .pipe(Effect.catchCause(() => Effect.succeed(null)));
         if (!bot) continue;
         yield* workspace.removeReceivedConversationDir(bot.id, safeId);
+        yield* workspace.removeSentConversationDir(bot.id, safeId);
       }
     });
   }

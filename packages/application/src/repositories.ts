@@ -297,4 +297,18 @@ export interface BotWorkspace {
     botId: BotId,
     conversationId: string,
   ) => Effect.Effect<void, WorkspaceError>;
+  readonly copyHomeFileToSentFiles: (
+    botId: BotId,
+    conversationId: string,
+    relativePath: string,
+  ) => Effect.Effect<StoredReceivedFile, WorkspaceError>;
+  readonly readSentFile: (
+    botId: BotId,
+    conversationId: string,
+    savedName: string,
+  ) => Effect.Effect<ReceivedFileBytes | null, WorkspaceError>;
+  readonly removeSentConversationDir: (
+    botId: BotId,
+    conversationId: string,
+  ) => Effect.Effect<void, WorkspaceError>;
 }

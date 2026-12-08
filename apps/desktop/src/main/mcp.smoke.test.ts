@@ -45,6 +45,7 @@ describe("mcp HTTP endpoint", () => {
     const names = (tools.body.result?.tools ?? []).map((t) => t.name);
     expect(names).toContain("list_bots");
     expect(names).toContain("send_message");
+    expect(names).toContain("send_file_to_user");
     expect(names).toContain("create_task");
   });
 

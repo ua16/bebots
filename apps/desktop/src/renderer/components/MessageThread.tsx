@@ -77,12 +77,17 @@ export function MessageThread({
             }
             const attachment = parseAttachmentMarker(m.content);
             if (attachment !== null) {
+              const originClass =
+                attachment.origin === "bot"
+                  ? "message-attachment-chip message-attachment-chip-bot"
+                  : "message-attachment-chip message-attachment-chip-user";
               return (
                 <button
                   key={m.id}
                   type="button"
-                  className="message-attachment-chip"
+                  className={originClass}
                   data-testid="attachment-marker"
+                  data-origin={attachment.origin}
                   onClick={() => onDownloadAttachment?.(attachment)}
                   title={`Download ${attachment.fileName}`}
                 >
