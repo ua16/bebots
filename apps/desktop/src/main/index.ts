@@ -388,11 +388,12 @@ async function setupBotService(): Promise<void> {
             listMessages: (conversationId) => conversationService.listMessages(conversationId),
           },
           transcripts: dreamingTranscripts,
-          clock: { now: () => Date.now() },
         },
         botId,
         storedPrompt,
       ),
+    markDreamedMemory: (botId, paths, dreamedAt) =>
+      memoryOriginRepo.markDreamed(asBotId(botId), paths, dreamedAt),
   });
   runService.setScheduleResults(scheduleService);
 

@@ -32,6 +32,7 @@ import {
   DREAMING_INTERVAL_MS,
   DREAMING_SCHEDULE_PROMPT,
   isDreamingSchedulePrompt,
+  memoryPathsFromDreamingPrompt,
 } from "./dreaming.js";
 
 /** Occurrences older than this are skipped as missed, not back-filled (PLAN §9). */
@@ -109,6 +110,15 @@ export interface ScheduleServiceDeps {
     botId: string,
     storedPrompt: string,
   ) => Effect.Effect<string, unknown>;
+  /**
+   * Stamp Memory origins as dreamed after a Dreaming run succeeds.
+   * Paths are taken from the expanded run prompt.
+   */
+  readonly markDreamedMemory?: (
+    botId: string,
+    paths: readonly string[],
+    dreamedAt: number,
+  ) => Effect.Effect<unknown, unknown>;
 }
 
 function describeError(error: unknown): string {
@@ -173,6 +183,13 @@ export class ScheduleService implements ScheduleResultRecorder {
   private readonly resolveDreamingPrompt:
     | ((botId: string, storedPrompt: string) => Effect.Effect<string, unknown>)
     | undefined;
+  private readonly markDreamedMemory:
+    | ((
+        botId: string,
+        paths: readonly string[],
+        dreamedAt: number,
+      ) => Effect.Effect<unknown, unknown>)
+    | undefined;
   private ticking = false;
 
   constructor(deps: ScheduleServiceDeps) {
@@ -185,6 +202,7 @@ export class ScheduleService implements ScheduleResultRecorder {
     this.ids = deps.ids ?? { generate: () => crypto.randomUUID() };
     this.showSchedulingLogs = deps.showSchedulingLogs ?? false;
     this.resolveDreamingPrompt = deps.resolveDreamingPrompt;
+    this.markDreamedMemory = deps.markDreamedMemory;
   }
 
   /**
@@ -693,6 +711,32 @@ export class ScheduleService implements ScheduleResultRecorder {
         status,
         updatedAt: self.clock.now(),
       });
+      if (status === "succeeded" && occurrence.runId) {
+        yield* self.markDreamingSucceeded(String(occurrence.runId), occurrence.scheduleId);
+      }
+    });
+  }
+
+  /**
+   * After a successful Dreaming run, stamp the Memory paths that were listed
+   * in the expanded prompt so a failed/cancelled pass can retry them later.
+   */
+  private markDreamingSucceeded(
+    runId: string,
+    scheduleId: ScheduleId,
+  ): Effect.Effect<void, unknown> {
+    const self = this;
+    return Effect.gen(function* () {
+      if (!self.markDreamedMemory) return;
+      const schedule = yield* self.scheduleRepo.findById(scheduleId);
+      if (!schedule || !isDreamingSchedulePrompt(schedule.prompt)) return;
+      const run = yield* Effect.option(self.runService.getRun(asRunId(runId)));
+      if (Option.isNone(run) || run.value === null) return;
+      const paths = memoryPathsFromDreamingPrompt(run.value.prompt);
+      if (paths.length === 0) return;
+      yield* self.markDreamedMemory(String(schedule.botId), paths, self.clock.now()).pipe(
+        Effect.ignore,
+      );
     });
   }
 
@@ -718,6 +762,9 @@ export class ScheduleService implements ScheduleResultRecorder {
         error: null,
         updatedAt: clock.now(),
       });
+      if (nextStatus === "succeeded") {
+        yield* self.markDreamingSucceeded(runId, occurrence.scheduleId);
+      }
       // Surface a failed run inside the schedule's thread: the trigger marker
       // exists, so the user should also see that no result is coming.
       if (nextStatus === "failed") {

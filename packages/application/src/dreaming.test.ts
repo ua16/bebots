@@ -5,6 +5,7 @@ import {
   DREAMING_SCHEDULE_PROMPT,
   isDreamingSchedulePrompt,
   memoryPathFromIndexedPath,
+  memoryPathsFromDreamingPrompt,
   transcriptRelativePath,
 } from "./dreaming.js";
 
@@ -34,10 +35,13 @@ describe("dreaming helpers", () => {
     expect(prompt).toContain("./memory/a.md");
     expect(prompt).toContain("./logs/transcripts/sess-1.md");
     expect(prompt).toContain("sess-1");
+    expect(memoryPathsFromDreamingPrompt(prompt)).toEqual(["memory/a.md"]);
   });
 
   it("builds a no-op Dreaming prompt when there are no targets", () => {
-    expect(buildDreamingPrompt([])).toContain("Do nothing else");
+    const prompt = buildDreamingPrompt([]);
+    expect(prompt).toContain("Do nothing else");
+    expect(memoryPathsFromDreamingPrompt(prompt)).toEqual([]);
   });
 
   it("places transcripts under logs/transcripts", () => {

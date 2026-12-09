@@ -5,7 +5,6 @@ import type {
   BotWorkspace,
   ConversationSessionRepository,
   MemoryOriginRepository,
-  Clock,
 } from "./repositories.js";
 import { RepositoryError, WorkspaceError } from "./errors.js";
 import {
@@ -34,7 +33,6 @@ export interface ResolveDreamingPromptDeps {
   readonly sessions: ConversationSessionRepository;
   readonly messages: DreamingMessageSource;
   readonly transcripts: DreamingTranscriptWriter;
-  readonly clock?: Clock;
 }
 
 function formatTranscript(session: ConversationSession, messages: readonly Message[]): string {
@@ -59,7 +57,8 @@ function formatTranscript(session: ConversationSession, messages: readonly Messa
 
 /**
  * Expand the Dreaming schedule sentinel into a concrete prompt with Memory and
- * transcript paths. Marks included origins as dreamed for this tick.
+ * transcript paths. Origins are marked dreamed only after the Dreaming run
+ * succeeds (see ScheduleService.recordRunResult).
  */
 export function resolveDreamingPrompt(
   deps: ResolveDreamingPromptDeps,
@@ -69,7 +68,6 @@ export function resolveDreamingPrompt(
   if (!isDreamingSchedulePrompt(storedPrompt)) {
     return Effect.succeed(storedPrompt);
   }
-  const clock = deps.clock ?? { now: () => Date.now() };
   return Effect.gen(function* () {
     const id = asBotId(botId);
     const pending = yield* deps.memoryOrigins.listPendingDreaming(id);
@@ -97,14 +95,6 @@ export function resolveDreamingPrompt(
         conversationSessionId: origin.conversationSessionId,
         transcriptPath: `./${transcriptPath}`,
       });
-    }
-
-    if (targets.length > 0) {
-      yield* deps.memoryOrigins.markDreamed(
-        id,
-        targets.map((t) => t.memoryPath.replace(/^\.\//, "")),
-        clock.now(),
-      );
     }
 
     return buildDreamingPrompt(targets);

@@ -46,7 +46,7 @@ describe("resolveDreamingPrompt", () => {
     expect(prompt).toBe("hello");
   });
 
-  it("expands Dreaming targets with transcript paths and marks them dreamed", async () => {
+  it("expands Dreaming targets with transcript paths without marking dreamed", async () => {
     const botId = asBotId("bot-1");
     const sessionId = asConversationSessionId("sess-1");
     const origin: MemoryOrigin = {
@@ -77,7 +77,7 @@ describe("resolveDreamingPrompt", () => {
       createdAt: 150,
     };
 
-    const marked: { paths: readonly string[]; at: number }[] = [];
+    let markCalls = 0;
     const written: { path: string; content: string }[] = [];
 
     const prompt = await Effect.runPromise(
@@ -88,10 +88,10 @@ describe("resolveDreamingPrompt", () => {
             findByBotAndPath: () => Effect.die("unused"),
             listByBot: () => Effect.die("unused"),
             listPendingDreaming: () => Effect.succeed([origin]),
-            markDreamed: (_bot, paths, dreamedAt) =>
+            markDreamed: () =>
               Effect.sync(() => {
-                marked.push({ paths, at: dreamedAt });
-                return paths.length;
+                markCalls += 1;
+                return 0;
               }),
             remove: () => Effect.die("unused"),
             removeByBot: () => Effect.die("unused"),
@@ -113,7 +113,6 @@ describe("resolveDreamingPrompt", () => {
                 written.push({ path: relativePath, content });
               }),
           },
-          clock: { now: () => 999 },
         },
         String(botId),
         DREAMING_SCHEDULE_PROMPT,
@@ -124,6 +123,6 @@ describe("resolveDreamingPrompt", () => {
     expect(prompt).toContain("./logs/transcripts/sess-1.md");
     expect(written[0]?.path).toBe("logs/transcripts/sess-1.md");
     expect(written[0]?.content).toContain("remember the sky is blue");
-    expect(marked[0]).toEqual({ paths: ["memory/note.md"], at: 999 });
+    expect(markCalls).toBe(0);
   });
 });

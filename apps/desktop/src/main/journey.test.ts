@@ -397,8 +397,13 @@ describe("user journey over the live HTTP API", () => {
     expect(await awaitBotReply(app, intervalThread.id, "Interval ping: all clear")).toBeDefined();
     expect(await awaitBotReply(app, scheduledThread.id, "You're set for the day")).toBeDefined();
 
-    const schedulesAfter = (await api(app, "GET", "/api/v1/schedules")).body as { id: string }[];
-    expect(schedulesAfter).toEqual([]);
+    const schedulesAfter = (await api(app, "GET", "/api/v1/schedules")).body as {
+      id: string;
+      prompt: string;
+    }[];
+    // User-created schedules were deleted; the app-managed Dreaming schedule remains.
+    expect(schedulesAfter).toHaveLength(1);
+    expect(schedulesAfter[0]?.prompt).toBe("<!-- bebots-dreaming -->");
 
     const settingsAfter = (await api(app, "GET", "/api/v1/settings")).body as {
       defaultModel: unknown;

@@ -42,6 +42,16 @@ export function buildDreamingPrompt(targets: readonly DreamingMemoryTarget[]): s
   return lines.join("\n");
 }
 
+/** Memory paths listed in an expanded Dreaming prompt (without leading `./`). */
+export function memoryPathsFromDreamingPrompt(prompt: string): readonly string[] {
+  const paths: string[] = [];
+  for (const line of prompt.split("\n")) {
+    const match = /^- memory: \.\/(.+?) \(ConversationSession /.exec(line);
+    if (match?.[1]) paths.push(match[1]);
+  }
+  return paths;
+}
+
 export function memoryPathFromIndexedPath(botId: BotId, indexedPath: string): string | null {
   const prefix = `${String(botId)}/memory/`;
   if (!indexedPath.startsWith(prefix)) return null;

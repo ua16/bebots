@@ -151,10 +151,13 @@ describe("deletion over the live HTTP API", () => {
     // The in-flight conversation run bound to the deleted thread is gone.
     expect((await api(app, "GET", `/api/v1/runs/${groupRunId}`)).status).toBe(404);
 
-    // The victim's schedule is gone; the bystander's stays.
+    // The victim's schedules (chore + Dreaming) are gone; other bots' schedules stay.
     expect((await api(app, "GET", `/api/v1/schedules/${victimSchedule.id}`)).status).toBe(404);
     const schedulesAfter = (await api(app, "GET", "/api/v1/schedules")).body as ScheduleShape[];
-    expect(schedulesAfter.map((s) => s.id)).toEqual([bystanderSchedule.id]);
+    expect(schedulesAfter.some((s) => s.id === bystanderSchedule.id)).toBe(true);
+    expect(schedulesAfter.every((s) => s.botId !== victim.id)).toBe(true);
+    expect(schedulesAfter.some((s) => s.botId === bystander.id)).toBe(true);
+    expect(schedulesAfter.some((s) => s.botId === coTenant.id)).toBe(true);
 
     // Activity no longer references the victim's entities — the only event
     // mentioning it is the deletion audit row.
