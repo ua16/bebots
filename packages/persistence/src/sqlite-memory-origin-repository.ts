@@ -78,9 +78,7 @@ export class SqliteMemoryOriginRepository implements MemoryOriginRepository {
     return Effect.try({
       try: () => {
         const rows = db
-          .prepare(
-            "SELECT * FROM memory_origins WHERE bot_id = ? ORDER BY updated_at DESC",
-          )
+          .prepare("SELECT * FROM memory_origins WHERE bot_id = ? ORDER BY updated_at DESC")
           .all(String(botId)) as unknown as MemoryOriginRow[];
         return rows.map(rowToOrigin);
       },
@@ -88,9 +86,7 @@ export class SqliteMemoryOriginRepository implements MemoryOriginRepository {
     });
   }
 
-  listPendingDreaming(
-    botId: BotId,
-  ): Effect.Effect<readonly MemoryOrigin[], RepositoryError> {
+  listPendingDreaming(botId: BotId): Effect.Effect<readonly MemoryOrigin[], RepositoryError> {
     const db = this.db;
     return Effect.try({
       try: () => {
@@ -104,7 +100,8 @@ export class SqliteMemoryOriginRepository implements MemoryOriginRepository {
           .all(String(botId)) as unknown as MemoryOriginRow[];
         return rows.map(rowToOrigin);
       },
-      catch: (cause) => new RepositoryError("Failed to list pending dreaming memory origins", cause),
+      catch: (cause) =>
+        new RepositoryError("Failed to list pending dreaming memory origins", cause),
     });
   }
 

@@ -11,11 +11,7 @@ export class ActiveConversationSessionRegistry {
   >();
   private readonly latestByBot = new Map<string, string>();
 
-  noteRunStarted(
-    botId: BotId,
-    runId: RunId,
-    conversationSessionId: ConversationSessionId,
-  ): void {
+  noteRunStarted(botId: BotId, runId: RunId, conversationSessionId: ConversationSessionId): void {
     const botKey = String(botId);
     const sessionKey = String(conversationSessionId);
     this.byRun.set(String(runId), { botId: botKey, conversationSessionId: sessionKey });

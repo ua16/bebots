@@ -329,11 +329,7 @@ export class RunService {
       yield* self.runRepo.update(startedRun);
       self.handles.set(String(runId), handle);
       if (conversationSessionId !== undefined) {
-        self.activeConversationSessions?.noteRunStarted(
-          input.botId,
-          runId,
-          conversationSessionId,
-        );
+        self.activeConversationSessions?.noteRunStarted(input.botId, runId, conversationSessionId);
       }
 
       // Finalize the run in a detached Effect fiber (survives startRun's

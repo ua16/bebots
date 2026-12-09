@@ -285,10 +285,7 @@ function makeFixture(
   clock: Clock = { now: () => Date.now() },
   threads?: ThreadsStore,
   extras?: {
-    resolveDreamingPrompt?: (
-      botId: string,
-      storedPrompt: string,
-    ) => Effect.Effect<string, unknown>;
+    resolveDreamingPrompt?: (botId: string, storedPrompt: string) => Effect.Effect<string, unknown>;
     markDreamedMemory?: (
       botId: string,
       paths: readonly string[],
@@ -763,18 +760,13 @@ describe("ScheduleService", () => {
       "- memory: ./memory/note.md (ConversationSession sess-1)",
       "  transcript: ./logs/transcripts/sess-1.md",
     ].join("\n");
-    const fixture = makeFixture(
-      fakeRuntime(),
-      { now: () => clockNow },
-      undefined,
-      {
-        resolveDreamingPrompt: () => Effect.succeed(expandedPrompt),
-        markDreamedMemory: (botId, paths, dreamedAt) =>
-          Effect.sync(() => {
-            marked.push({ botId, paths, at: dreamedAt });
-          }),
-      },
-    );
+    const fixture = makeFixture(fakeRuntime(), { now: () => clockNow }, undefined, {
+      resolveDreamingPrompt: () => Effect.succeed(expandedPrompt),
+      markDreamedMemory: (botId, paths, dreamedAt) =>
+        Effect.sync(() => {
+          marked.push({ botId, paths, at: dreamedAt });
+        }),
+    });
     fixture.store.schedules.set(
       "s-dream",
       makeSchedule("s-dream", { kind: "once", at: now + 1 }, now, {
@@ -783,9 +775,7 @@ describe("ScheduleService", () => {
     );
     clockNow = now + 2;
     await tickAndSettle(fixture.service);
-    expect(marked).toEqual([
-      { botId: "bot-1", paths: ["memory/note.md"], at: clockNow },
-    ]);
+    expect(marked).toEqual([{ botId: "bot-1", paths: ["memory/note.md"], at: clockNow }]);
     const run = [...fixture.runRepo.runs.values()][0]!;
     expect(run.prompt).toBe(expandedPrompt);
   });
@@ -794,26 +784,21 @@ describe("ScheduleService", () => {
     const now = 70_000_000;
     let clockNow = now;
     const marked: unknown[] = [];
-    const fixture = makeFixture(
-      fakeRuntime({ exitCode: 1 }),
-      { now: () => clockNow },
-      undefined,
-      {
-        resolveDreamingPrompt: () =>
-          Effect.succeed(
-            [
-              "This is a Dreaming pass for your Memory.",
-              "Targets:",
-              "- memory: ./memory/note.md (ConversationSession sess-1)",
-              "  transcript: ./logs/transcripts/sess-1.md",
-            ].join("\n"),
-          ),
-        markDreamedMemory: (botId, paths, dreamedAt) =>
-          Effect.sync(() => {
-            marked.push({ botId, paths, at: dreamedAt });
-          }),
-      },
-    );
+    const fixture = makeFixture(fakeRuntime({ exitCode: 1 }), { now: () => clockNow }, undefined, {
+      resolveDreamingPrompt: () =>
+        Effect.succeed(
+          [
+            "This is a Dreaming pass for your Memory.",
+            "Targets:",
+            "- memory: ./memory/note.md (ConversationSession sess-1)",
+            "  transcript: ./logs/transcripts/sess-1.md",
+          ].join("\n"),
+        ),
+      markDreamedMemory: (botId, paths, dreamedAt) =>
+        Effect.sync(() => {
+          marked.push({ botId, paths, at: dreamedAt });
+        }),
+    });
     fixture.store.schedules.set(
       "s-dream-fail",
       makeSchedule("s-dream-fail", { kind: "once", at: now + 1 }, now, {

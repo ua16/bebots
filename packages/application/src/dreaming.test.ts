@@ -45,8 +45,6 @@ describe("dreaming helpers", () => {
   });
 
   it("places transcripts under logs/transcripts", () => {
-    expect(transcriptRelativePath(asConversationSessionId("abc"))).toBe(
-      "logs/transcripts/abc.md",
-    );
+    expect(transcriptRelativePath(asConversationSessionId("abc"))).toBe("logs/transcripts/abc.md");
   });
 });

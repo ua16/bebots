@@ -181,8 +181,7 @@ export class ScheduleService implements ScheduleResultRecorder {
   private readonly ids: IdGenerator;
   private readonly showSchedulingLogs: boolean;
   private readonly resolveDreamingPrompt:
-    | ((botId: string, storedPrompt: string) => Effect.Effect<string, unknown>)
-    | undefined;
+    ((botId: string, storedPrompt: string) => Effect.Effect<string, unknown>) | undefined;
   private readonly markDreamedMemory:
     | ((
         botId: string,
@@ -734,9 +733,9 @@ export class ScheduleService implements ScheduleResultRecorder {
       if (Option.isNone(run) || run.value === null) return;
       const paths = memoryPathsFromDreamingPrompt(run.value.prompt);
       if (paths.length === 0) return;
-      yield* self.markDreamedMemory(String(schedule.botId), paths, self.clock.now()).pipe(
-        Effect.ignore,
-      );
+      yield* self
+        .markDreamedMemory(String(schedule.botId), paths, self.clock.now())
+        .pipe(Effect.ignore);
     });
   }
 
