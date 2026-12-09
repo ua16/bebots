@@ -1,5 +1,5 @@
 import { Effect } from "effect";
-import type { BotId, ConversationSessionId } from "@bebots/domain";
+import type { BotId } from "@bebots/domain";
 import { asConversationSessionId } from "@bebots/domain";
 import type { MemoryOrigin, MemoryOriginRepository } from "@bebots/application";
 import { RepositoryError } from "@bebots/application";
