@@ -1062,8 +1062,17 @@ export function App() {
             threadBotIds={threadBotIds}
             extraBots={extraBots}
             participantsLabel={participantsLabel}
-            settingsOpen={botSettingsOpen}
-            onToggleSettings={() => setBotSettingsOpen((open) => !open)}
+            settingsBot={selected}
+            settingsOpen={botSettingsOpen || globalSettingsOpen}
+            onToggleSettings={() => {
+              if (!selected) {
+                setBotSettingsOpen(false);
+                setGlobalSettingsOpen((open) => !open);
+                return;
+              }
+              setGlobalSettingsOpen(false);
+              setBotSettingsOpen((open) => !open);
+            }}
           />
 
           <MessageThread

@@ -427,49 +427,75 @@ describe("App", () => {
     });
     render(<App />);
 
-    fireEvent.click(await screen.findByRole("button", { name: "Bot settings" }));
-    fireEvent.change(await screen.findByLabelText("Name"), { target: { value: "Form bot" } });
-    fireEvent.click(screen.getByRole("button", { name: "Create" }));
+    fireEvent.click(await screen.findByRole("button", { name: "New bot" }));
 
     await vi.waitFor(() => {
       expect(api.bots.create).toHaveBeenCalledWith(
         expect.not.objectContaining({ avatar: expect.anything() }),
       );
     });
-    expect(api.bots.create).toHaveBeenCalledWith(expect.objectContaining({ name: "Form bot" }));
+    expect(api.bots.create).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "New bot", model: null }),
+    );
   });
 
-  it("sends a customized avatar when creating from the new-bot form", async () => {
-    const nextAvatar = { face: "face-2", color: 4, shape: "squircle" as const };
-    const created = {
-      ...bot,
-      id: "generated-bot-id",
-      name: "Custom face",
-      avatar: nextAvatar,
-    };
-    const api = installApi({
+  it("opens global settings from the gear when no bot is selected", async () => {
+    installApi({
       bots: {
         list: vi.fn(async () => []),
         get: vi.fn(async () => null),
-        create: vi.fn(async () => created),
-        update: vi.fn(async () => created),
-        archive: vi.fn(async () => created),
+        create: vi.fn(async () => bot),
+        update: vi.fn(async () => bot),
+        archive: vi.fn(async () => bot),
       },
     });
     render(<App />);
 
-    fireEvent.click(await screen.findByRole("button", { name: "Bot settings" }));
-    fireEvent.change(await screen.findByLabelText("Name"), { target: { value: "Custom face" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Global settings" }));
+    expect(await screen.findByRole("dialog", { name: "Global settings" })).toBeTruthy();
+  });
+
+  it("persists a customized avatar after creating a bot from the sidebar", async () => {
+    const nextAvatar = { face: "face-2", color: 4, shape: "squircle" as const };
+    let stored = {
+      ...bot,
+      id: "generated-bot-id",
+      name: "New bot",
+      avatar: avatarFromBotId("generated-bot-id"),
+    };
+    const api = installApi({
+      bots: {
+        list: vi.fn(async () => [{ ...stored }]),
+        get: vi.fn(async () => ({ ...stored })),
+        create: vi.fn(async () => ({ ...stored })),
+        update: vi.fn(async (_id, input) => {
+          stored = {
+            ...stored,
+            ...input,
+            avatar: input.avatar ?? stored.avatar,
+            model: input.model !== undefined ? input.model : stored.model,
+            updatedAt: stored.updatedAt + 1,
+          };
+          return { ...stored };
+        }),
+        archive: vi.fn(async () => ({ ...stored })),
+      },
+    });
+    render(<App />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "New bot" }));
+    expect(await screen.findByRole("dialog", { name: "New bot settings" })).toBeTruthy();
+
     fireEvent.click(await screen.findByRole("button", { name: "Edit avatar" }));
     fireEvent.click(screen.getByRole("button", { name: "face-2" }));
     fireEvent.click(screen.getByRole("button", { name: "Color 4" }));
     fireEvent.click(screen.getByRole("button", { name: "Squircle" }));
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
-    fireEvent.click(screen.getByRole("button", { name: "Create" }));
 
     await vi.waitFor(() => {
-      expect(api.bots.create).toHaveBeenCalledWith(
-        expect.objectContaining({ name: "Custom face", avatar: nextAvatar }),
+      expect(api.bots.update).toHaveBeenCalledWith(
+        "generated-bot-id",
+        expect.objectContaining({ avatar: nextAvatar }),
       );
     });
   });
