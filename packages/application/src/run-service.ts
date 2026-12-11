@@ -40,6 +40,7 @@ import {
   WorkspaceError,
 } from "./errors.js";
 import type { AppSettingsService } from "./app-settings.js";
+import type { ActiveConversationSessionRegistry } from "./active-conversation-session-registry.js";
 
 function describeError(error: unknown): string {
   if (error instanceof Error) return error.message;
@@ -80,6 +81,8 @@ export interface RunServiceDeps {
   readonly conversationCredentials?: ConversationCredentialStore;
   /** Absolute URL of bebots `/mcp` (e.g. http://127.0.0.1:port/mcp). */
   readonly mcpServerUrl?: () => string | undefined;
+  /** Observational Memory provenance: which ConversationSession is live per Bot. */
+  readonly activeConversationSessions?: ActiveConversationSessionRegistry;
 }
 
 export interface TaskResultRecorder {
@@ -128,6 +131,7 @@ export class RunService {
   private readonly maxConcurrentRunsPerBot: number;
   private readonly conversationCredentials: ConversationCredentialStore | undefined;
   private readonly mcpServerUrl: (() => string | undefined) | undefined;
+  private readonly activeConversationSessions: ActiveConversationSessionRegistry | undefined;
   private paused: boolean = false;
   private readonly handles = new Map<string, RunHandle>();
   private readonly inputDeadlineTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -148,6 +152,7 @@ export class RunService {
     this.maxConcurrentRunsPerBot = deps.maxConcurrentRunsPerBot ?? 3;
     this.conversationCredentials = deps.conversationCredentials;
     this.mcpServerUrl = deps.mcpServerUrl;
+    this.activeConversationSessions = deps.activeConversationSessions;
   }
 
   startRun(
@@ -284,25 +289,22 @@ export class RunService {
       // Capture/rotate the ConversationSession record. This must not block
       // the run when bookkeeping fails (e.g. the record was deleted in a
       // race): failures are logged, never silently swallowed.
+      // `newSession` skips resume above but still creates a fresh record.
       const bookkeeping = Effect.gen(function* () {
-        if (input.newSession) return;
         if (!sessions || !input.conversationId || usedSessionId === undefined) return;
-        if (storedSession) {
-          if (storedSession.runtimeSessionId !== usedSessionId) {
-            storedSession = yield* sessions.replaceRuntimeSession(
-              String(storedSession.id),
-              usedSessionId,
-            );
-          } else {
-            storedSession = yield* sessions.touchSession(String(storedSession.id));
-          }
-        } else {
+        if (input.newSession || !storedSession) {
           storedSession = yield* sessions.createSession({
             conversationId: String(input.conversationId),
             runtimeSessionId: usedSessionId,
-            // Per-bot scoping: the session belongs to the bot that started it.
             botId: String(input.botId),
           });
+        } else if (storedSession.runtimeSessionId !== usedSessionId) {
+          storedSession = yield* sessions.replaceRuntimeSession(
+            String(storedSession.id),
+            usedSessionId,
+          );
+        } else {
+          storedSession = yield* sessions.touchSession(String(storedSession.id));
         }
         conversationSessionId = storedSession?.id ?? conversationSessionId;
       }).pipe(
@@ -326,6 +328,9 @@ export class RunService {
       };
       yield* self.runRepo.update(startedRun);
       self.handles.set(String(runId), handle);
+      if (conversationSessionId !== undefined) {
+        self.activeConversationSessions?.noteRunStarted(input.botId, runId, conversationSessionId);
+      }
 
       // Finalize the run in a detached Effect fiber (survives startRun's
       // parent fiber): stream events into the repository, then persist the
@@ -468,7 +473,12 @@ export class RunService {
         Effect.catchCause((cause) =>
           Effect.logError("Run finalization failed", runId, describeError(Cause.squash(cause))),
         ),
-        Effect.ensuring(Effect.sync(() => self.handles.delete(String(runId)))),
+        Effect.ensuring(
+          Effect.sync(() => {
+            self.handles.delete(String(runId));
+            self.activeConversationSessions?.noteRunEnded(runId);
+          }),
+        ),
       );
       yield* Effect.forkDetach(finalize);
 
@@ -499,6 +509,7 @@ export class RunService {
         yield* self.runtime.cancelRun(handle);
       }
       self.handles.delete(String(id));
+      self.activeConversationSessions?.noteRunEnded(id);
       const { pendingFormId: _pf, inputDeadlineAt: _dl, ...rest } = run;
       const updated: Run = {
         ...rest,
@@ -610,6 +621,7 @@ export class RunService {
       };
       yield* self.runRepo.update(updated);
       self.handles.delete(String(id));
+      self.activeConversationSessions?.noteRunEnded(id);
       return updated;
     });
   }
@@ -716,6 +728,7 @@ export class RunService {
         updatedAt: self.clock.now(),
       });
       self.handles.delete(String(id));
+      self.activeConversationSessions?.noteRunEnded(id);
     });
   }
 

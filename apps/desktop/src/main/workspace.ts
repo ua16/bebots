@@ -15,9 +15,16 @@ import type { Dirent } from "node:fs";
 import { basename, extname, join, normalize, relative, resolve } from "node:path";
 import type { BotId } from "@bebots/domain";
 import { MAX_ATTACHMENT_BYTES, sanitizeAttachmentFileName } from "@bebots/domain";
-import type { BotWorkspace, FileIndexRepository, FileIndexSearchHit } from "@bebots/application";
-import { WorkspaceError } from "@bebots/application";
+import type {
+  ActiveConversationSessionRegistry,
+  BotWorkspace,
+  FileIndexRepository,
+  FileIndexSearchHit,
+  MemoryOriginRepository,
+} from "@bebots/application";
+import { memoryPathFromIndexedPath, WorkspaceError } from "@bebots/application";
 import type { RepositoryError } from "@bebots/application";
+import { asConversationSessionId } from "@bebots/domain";
 
 export interface CreateWorkspaceOptions {
   readonly root: string;
@@ -297,6 +304,9 @@ export interface WorkspaceIndexer {
 export interface WorkspaceIndexerOptions {
   readonly workspace: BotWorkspace;
   readonly fileIndexRepo: FileIndexRepository;
+  /** Observational Memory ↔ ConversationSession mapping (ADR 0005). */
+  readonly memoryOrigins?: MemoryOriginRepository;
+  readonly activeConversationSessions?: ActiveConversationSessionRegistry;
   readonly onError?: (message: string, cause?: unknown) => void;
 }
 
@@ -323,7 +333,7 @@ function classifyRel(segments: readonly string[]): ClassifiedPath | undefined {
 }
 
 export function createWorkspaceIndexer(options: WorkspaceIndexerOptions): WorkspaceIndexer {
-  const { workspace, fileIndexRepo } = options;
+  const { workspace, fileIndexRepo, memoryOrigins, activeConversationSessions } = options;
   const report = options.onError ?? ((message: string) => console.error(message));
   const rootAbs = resolve(workspace.root);
 
@@ -366,15 +376,33 @@ export function createWorkspaceIndexer(options: WorkspaceIndexerOptions): Worksp
       const st = statSync(realFile);
       if (!st.isFile()) return;
       const content = readFileSync(realFile, "utf8");
+      const updatedAt = Date.now();
       void Effect.runPromise(
         fileIndexRepo.upsert({
           botId: classified.botId,
           path: rel,
           kind: classified.kind,
           content,
-          updatedAt: Date.now(),
+          updatedAt,
         }),
       ).catch((cause: unknown) => report("Failed to upsert file index entry", cause));
+
+      if (classified.kind === "memory" && memoryOrigins && activeConversationSessions) {
+        const sessionId = activeConversationSessions.activeSessionForBot(classified.botId);
+        const memoryPath = memoryPathFromIndexedPath(classified.botId, rel);
+        if (sessionId && memoryPath) {
+          void Effect.runPromise(
+            memoryOrigins.upsert({
+              botId: classified.botId,
+              path: memoryPath,
+              conversationSessionId: asConversationSessionId(String(sessionId)),
+              createdAt: updatedAt,
+              updatedAt,
+              dreamedAt: null,
+            }),
+          ).catch((cause: unknown) => report("Failed to upsert memory origin", cause));
+        }
+      }
     } catch (cause) {
       report("Failed to index workspace file", cause);
     }
@@ -398,6 +426,14 @@ export function createWorkspaceIndexer(options: WorkspaceIndexerOptions): Worksp
         void Effect.runPromise(fileIndexRepo.removeUnderPrefix(classified.botId, lexical)).catch(
           (cause: unknown) => report("Failed to prune file index", cause),
         );
+        if (classified.kind === "memory" && memoryOrigins) {
+          const memoryPath = memoryPathFromIndexedPath(classified.botId, lexical);
+          if (memoryPath) {
+            void Effect.runPromise(memoryOrigins.remove(classified.botId, memoryPath)).catch(
+              (cause: unknown) => report("Failed to remove memory origin", cause),
+            );
+          }
+        }
       }
       return;
     }

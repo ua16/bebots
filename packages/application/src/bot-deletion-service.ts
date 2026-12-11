@@ -10,6 +10,7 @@ import type {
   ConversationSessionRepository,
   FileIndexRepository,
   IdGenerator,
+  MemoryOriginRepository,
   RunRepository,
   TaskRepository,
 } from "./repositories.js";
@@ -27,6 +28,7 @@ export interface BotDeletionServiceDeps {
   readonly sessionRepo: ConversationSessionRepository;
   readonly taskRepo: TaskRepository;
   readonly fileIndex: FileIndexRepository;
+  readonly memoryOrigins?: MemoryOriginRepository;
   readonly activity: ActivityRepository;
   readonly workspace: BotWorkspace;
 
@@ -46,6 +48,7 @@ export class BotDeletionService {
   private readonly sessionRepo: ConversationSessionRepository;
   private readonly taskRepo: TaskRepository;
   private readonly fileIndex: FileIndexRepository;
+  private readonly memoryOrigins: MemoryOriginRepository | undefined;
   private readonly activity: ActivityRepository;
   private readonly workspace: BotWorkspace;
   private readonly runService: RunService;
@@ -61,6 +64,7 @@ export class BotDeletionService {
     this.sessionRepo = deps.sessionRepo;
     this.taskRepo = deps.taskRepo;
     this.fileIndex = deps.fileIndex;
+    this.memoryOrigins = deps.memoryOrigins;
     this.activity = deps.activity;
     this.workspace = deps.workspace;
     this.runService = deps.runService;
@@ -77,6 +81,7 @@ export class BotDeletionService {
     const sessionRepo = this.sessionRepo;
     const taskRepo = this.taskRepo;
     const fileIndex = this.fileIndex;
+    const memoryOrigins = this.memoryOrigins;
     const activity = this.activity;
     const workspace = this.workspace;
     const runService = this.runService;
@@ -148,6 +153,9 @@ export class BotDeletionService {
       yield* sessionRepo.deleteByBot(bot.id);
       yield* taskRepo.deleteByBot(bot.id);
       yield* fileIndex.removeByBot(bot.id);
+      if (memoryOrigins) {
+        yield* memoryOrigins.removeByBot(bot.id);
+      }
       yield* workspace.removeHome(bot.id);
       yield* activity.deleteByEntityIds("bot", [botId]);
       if (conversationIds.length > 0) {

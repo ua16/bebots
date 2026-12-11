@@ -151,7 +151,7 @@ describe("MCP schedule tools (live app boot)", () => {
     expect(listedViaHttp.map((s) => s.id)).toContain(scheduled.scheduleId);
     expect(listedViaHttp[0]?.createdBy).toBe(botA.id);
 
-    // list_schedules shows exactly the two created above.
+    // list_schedules includes the two created above plus the app-managed Dreaming schedule.
     const mine = toolPayload<SchedulePayload[]>(
       await rpc(
         "tools/call",
@@ -163,9 +163,11 @@ describe("MCP schedule tools (live app boot)", () => {
         botA.id,
       ),
     );
-    expect(mine.map((s) => s.scheduleId).sort()).toEqual(
+    const userCreated = mine.filter((s) => s.prompt !== "<!-- bebots-dreaming -->");
+    expect(userCreated.map((s) => s.scheduleId).sort()).toEqual(
       [scheduled.scheduleId, once.scheduleId].sort(),
     );
+    expect(mine.some((s) => s.prompt === "<!-- bebots-dreaming -->")).toBe(true);
 
     // Rejects ambiguous triggers and unrelated targets.
     const bad = await rpc(

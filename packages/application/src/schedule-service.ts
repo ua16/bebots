@@ -28,6 +28,12 @@ import type {
 import type { AddMessageInput, CreateConversationInput } from "./conversation-service.js";
 import type { RunService, ScheduleResultRecorder } from "./run-service.js";
 import { NotFoundError, RepositoryError, ServiceError, ValidationError } from "./errors.js";
+import {
+  DREAMING_INTERVAL_MS,
+  DREAMING_SCHEDULE_PROMPT,
+  isDreamingSchedulePrompt,
+  memoryPathsFromDreamingPrompt,
+} from "./dreaming.js";
 
 /** Occurrences older than this are skipped as missed, not back-filled (PLAN §9). */
 export const MISSED_RUN_HISTORY_WINDOW_MS = 2 * 24 * 60 * 60 * 1000;
@@ -96,6 +102,23 @@ export interface ScheduleServiceDeps {
   readonly threads?: ScheduleConversationStore;
   /** Debug log (enabled via `--show-scheduling-logs`) when a schedule is created and when it runs. */
   readonly showSchedulingLogs?: boolean;
+  /**
+   * Expand Dreaming sentinel prompts into concrete Memory/transcript prompts.
+   * When absent, Dreaming schedules fire with the sentinel text unchanged.
+   */
+  readonly resolveDreamingPrompt?: (
+    botId: string,
+    storedPrompt: string,
+  ) => Effect.Effect<string, unknown>;
+  /**
+   * Stamp Memory origins as dreamed after a Dreaming run succeeds.
+   * Paths are taken from the expanded run prompt.
+   */
+  readonly markDreamedMemory?: (
+    botId: string,
+    paths: readonly string[],
+    dreamedAt: number,
+  ) => Effect.Effect<unknown, unknown>;
 }
 
 function describeError(error: unknown): string {
@@ -125,6 +148,7 @@ function describeTrigger(trigger: ScheduleTrigger): string {
 
 /** Sidebar title for a schedule's dedicated thread with the user. */
 export function scheduleThreadTitle(prompt: string): string {
+  if (isDreamingSchedulePrompt(prompt)) return "Scheduled: Dreaming";
   const trimmed = prompt.replace(/\s+/g, " ").trim();
   const short = trimmed.length > 60 ? `${trimmed.slice(0, 57)}…` : trimmed;
   return `Scheduled: ${short}`;
@@ -156,6 +180,15 @@ export class ScheduleService implements ScheduleResultRecorder {
   private readonly clock: Clock;
   private readonly ids: IdGenerator;
   private readonly showSchedulingLogs: boolean;
+  private readonly resolveDreamingPrompt:
+    ((botId: string, storedPrompt: string) => Effect.Effect<string, unknown>) | undefined;
+  private readonly markDreamedMemory:
+    | ((
+        botId: string,
+        paths: readonly string[],
+        dreamedAt: number,
+      ) => Effect.Effect<unknown, unknown>)
+    | undefined;
   private ticking = false;
 
   constructor(deps: ScheduleServiceDeps) {
@@ -167,6 +200,30 @@ export class ScheduleService implements ScheduleResultRecorder {
     this.clock = deps.clock ?? { now: () => Date.now() };
     this.ids = deps.ids ?? { generate: () => crypto.randomUUID() };
     this.showSchedulingLogs = deps.showSchedulingLogs ?? false;
+    this.resolveDreamingPrompt = deps.resolveDreamingPrompt;
+    this.markDreamedMemory = deps.markDreamedMemory;
+  }
+
+  /**
+   * Ensure the Bot has the app-managed daily Dreaming schedule. Idempotent:
+   * skips when a Dreaming sentinel schedule already exists for the Bot.
+   */
+  ensureDreamingSchedule(
+    botId: string,
+  ): Effect.Effect<Schedule, ValidationError | NotFoundError | RepositoryError | ServiceError> {
+    const self = this;
+    return Effect.gen(function* () {
+      const existing = yield* self.scheduleRepo.findAll({ botId: asBotId(botId) });
+      const found = existing.find((s) => isDreamingSchedulePrompt(s.prompt));
+      if (found) return found;
+      return yield* self.createSchedule({
+        botId,
+        prompt: DREAMING_SCHEDULE_PROMPT,
+        trigger: { kind: "interval", everyMs: DREAMING_INTERVAL_MS },
+        enabled: true,
+        createdBy: null,
+      });
+    });
   }
 
   // -- CRUD ---------------------------------------------------------------
@@ -499,14 +556,19 @@ export class ScheduleService implements ScheduleResultRecorder {
       // A scheduled run is a conversation between the bot and the user:
       // resolve (or provision) the schedule's thread before starting the run.
       const conversationId = yield* self.resolveScheduleConversation(schedule);
+      const dreaming = isDreamingSchedulePrompt(schedule.prompt);
+      let prompt = schedule.prompt;
+      if (dreaming && self.resolveDreamingPrompt) {
+        prompt = yield* self.resolveDreamingPrompt(String(schedule.botId), schedule.prompt);
+      }
       const outcome = yield* self.runService
         .startRun({
           botId: schedule.botId,
-          // The stored prompt is passed verbatim; the thread's trigger marker
-          // and session context tell the bot (and user) this was scheduled.
-          prompt: schedule.prompt,
+          prompt,
           triggerType: "schedule",
           ...(conversationId !== null ? { conversationId } : {}),
+          // Dreaming must not resume prior Memory-writing sessions.
+          ...(dreaming ? { newSession: true } : {}),
         })
         .pipe(
           Effect.match({
@@ -648,6 +710,32 @@ export class ScheduleService implements ScheduleResultRecorder {
         status,
         updatedAt: self.clock.now(),
       });
+      if (status === "succeeded" && occurrence.runId) {
+        yield* self.markDreamingSucceeded(String(occurrence.runId), occurrence.scheduleId);
+      }
+    });
+  }
+
+  /**
+   * After a successful Dreaming run, stamp the Memory paths that were listed
+   * in the expanded prompt so a failed/cancelled pass can retry them later.
+   */
+  private markDreamingSucceeded(
+    runId: string,
+    scheduleId: ScheduleId,
+  ): Effect.Effect<void, unknown> {
+    const self = this;
+    return Effect.gen(function* () {
+      if (!self.markDreamedMemory) return;
+      const schedule = yield* self.scheduleRepo.findById(scheduleId);
+      if (!schedule || !isDreamingSchedulePrompt(schedule.prompt)) return;
+      const run = yield* Effect.option(self.runService.getRun(asRunId(runId)));
+      if (Option.isNone(run) || run.value === null) return;
+      const paths = memoryPathsFromDreamingPrompt(run.value.prompt);
+      if (paths.length === 0) return;
+      yield* self
+        .markDreamedMemory(String(schedule.botId), paths, self.clock.now())
+        .pipe(Effect.ignore);
     });
   }
 
@@ -673,6 +761,9 @@ export class ScheduleService implements ScheduleResultRecorder {
         error: null,
         updatedAt: clock.now(),
       });
+      if (nextStatus === "succeeded") {
+        yield* self.markDreamingSucceeded(runId, occurrence.scheduleId);
+      }
       // Surface a failed run inside the schedule's thread: the trigger marker
       // exists, so the user should also see that no result is coming.
       if (nextStatus === "failed") {

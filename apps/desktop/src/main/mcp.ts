@@ -134,7 +134,9 @@ function buildServer(deps: McpDeps): McpServer {
       description:
         "Copy a file from your bot home into this conversation's sentFiles folder and attach it for the user to download. Path is relative to your home (e.g. ./report.pdf). The conversation is the one bound to this MCP credential.",
       inputSchema: {
-        path: z.string().describe("Path to a file under your bot home, relative to the home directory"),
+        path: z
+          .string()
+          .describe("Path to a file under your bot home, relative to the home directory"),
       },
     },
     async (args, extra) => {

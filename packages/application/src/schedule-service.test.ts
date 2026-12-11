@@ -14,8 +14,10 @@ import {
   MISSED_RUN_HISTORY_WINDOW_MS,
   MAX_ENQUEUE_ATTEMPTS,
   ScheduleService,
+  scheduleThreadTitle,
   type ScheduleConversationStore,
 } from "./schedule-service.js";
+import { DREAMING_SCHEDULE_PROMPT } from "./dreaming.js";
 import { RunService } from "./run-service.js";
 import { RepositoryError } from "./errors.js";
 import type { AgentRuntime, RunHandle, RunResult, RuntimeEvent } from "./runtime.js";
@@ -282,6 +284,14 @@ function makeFixture(
   runtime: AgentRuntime = fakeRuntime(),
   clock: Clock = { now: () => Date.now() },
   threads?: ThreadsStore,
+  extras?: {
+    resolveDreamingPrompt?: (botId: string, storedPrompt: string) => Effect.Effect<string, unknown>;
+    markDreamedMemory?: (
+      botId: string,
+      paths: readonly string[],
+      dreamedAt: number,
+    ) => Effect.Effect<unknown, unknown>;
+  },
 ): Fixture {
   const store: ScheduleStore = {
     schedules: new Map(),
@@ -296,6 +306,10 @@ function makeFixture(
     ...(threads && { threads }),
     clock,
     ids: { generate: () => crypto.randomUUID() },
+    ...(extras?.resolveDreamingPrompt && {
+      resolveDreamingPrompt: extras.resolveDreamingPrompt,
+    }),
+    ...(extras?.markDreamedMemory && { markDreamedMemory: extras.markDreamedMemory }),
   });
   runService.setScheduleResults(service);
   return { store, runRepo, service, runService, ...(threads && { threads }) };
@@ -724,5 +738,76 @@ describe("ScheduleService", () => {
     await Effect.runPromise(fixture.runService.cancelRun(run.id));
     const occurrence = [...fixture.store.occurrences.values()][0]!;
     expect(occurrence.status).toBe("cancelled");
+  });
+
+  it("ensureDreamingSchedule is idempotent and titles Dreaming threads", async () => {
+    expect(scheduleThreadTitle(DREAMING_SCHEDULE_PROMPT)).toBe("Scheduled: Dreaming");
+    const fixture = makeFixture(undefined, { now: () => 50_000_000 });
+    const first = await Effect.runPromise(fixture.service.ensureDreamingSchedule("bot-1"));
+    const second = await Effect.runPromise(fixture.service.ensureDreamingSchedule("bot-1"));
+    expect(first.id).toBe(second.id);
+    expect(first.prompt).toBe(DREAMING_SCHEDULE_PROMPT);
+    expect(fixture.store.schedules.size).toBe(1);
+  });
+
+  it("marks Dreaming Memory origins only after the run succeeds", async () => {
+    const now = 60_000_000;
+    let clockNow = now;
+    const marked: { botId: string; paths: readonly string[]; at: number }[] = [];
+    const expandedPrompt = [
+      "This is a Dreaming pass for your Memory.",
+      "Targets:",
+      "- memory: ./memory/note.md (ConversationSession sess-1)",
+      "  transcript: ./logs/transcripts/sess-1.md",
+    ].join("\n");
+    const fixture = makeFixture(fakeRuntime(), { now: () => clockNow }, undefined, {
+      resolveDreamingPrompt: () => Effect.succeed(expandedPrompt),
+      markDreamedMemory: (botId, paths, dreamedAt) =>
+        Effect.sync(() => {
+          marked.push({ botId, paths, at: dreamedAt });
+        }),
+    });
+    fixture.store.schedules.set(
+      "s-dream",
+      makeSchedule("s-dream", { kind: "once", at: now + 1 }, now, {
+        prompt: DREAMING_SCHEDULE_PROMPT,
+      }),
+    );
+    clockNow = now + 2;
+    await tickAndSettle(fixture.service);
+    expect(marked).toEqual([{ botId: "bot-1", paths: ["memory/note.md"], at: clockNow }]);
+    const run = [...fixture.runRepo.runs.values()][0]!;
+    expect(run.prompt).toBe(expandedPrompt);
+  });
+
+  it("does not mark Dreaming Memory origins when the run fails", async () => {
+    const now = 70_000_000;
+    let clockNow = now;
+    const marked: unknown[] = [];
+    const fixture = makeFixture(fakeRuntime({ exitCode: 1 }), { now: () => clockNow }, undefined, {
+      resolveDreamingPrompt: () =>
+        Effect.succeed(
+          [
+            "This is a Dreaming pass for your Memory.",
+            "Targets:",
+            "- memory: ./memory/note.md (ConversationSession sess-1)",
+            "  transcript: ./logs/transcripts/sess-1.md",
+          ].join("\n"),
+        ),
+      markDreamedMemory: (botId, paths, dreamedAt) =>
+        Effect.sync(() => {
+          marked.push({ botId, paths, at: dreamedAt });
+        }),
+    });
+    fixture.store.schedules.set(
+      "s-dream-fail",
+      makeSchedule("s-dream-fail", { kind: "once", at: now + 1 }, now, {
+        prompt: DREAMING_SCHEDULE_PROMPT,
+      }),
+    );
+    clockNow = now + 2;
+    await tickAndSettle(fixture.service);
+    expect(marked).toEqual([]);
+    expect([...fixture.store.occurrences.values()][0]!.status).toBe("failed");
   });
 });
