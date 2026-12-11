@@ -12,7 +12,7 @@ interface ThreadHeaderProps {
   readonly onToggleSettings: () => void;
 }
 
-/** Thread identity bar shown across the chat and bot-settings views. */
+/** Thread identity bar; gear toggles the floating bot-settings dialog. */
 export function ThreadHeader({
   headerBot,
   headerTitle,

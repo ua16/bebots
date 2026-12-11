@@ -24,7 +24,7 @@ const SHAPE_LABELS: Record<AvatarShapeId, string> = {
 
 export function AvatarEditDialog({ open, value, onChange, onClose }: AvatarEditDialogProps) {
   return (
-    <Dialog open={open} title="Edit avatar" onClose={onClose}>
+    <Dialog open={open} title="Edit avatar" size="md" onClose={onClose}>
       <div className="avatar-edit">
         <div className="avatar-edit-preview">
           <BotAvatarView avatar={value} size={72} />

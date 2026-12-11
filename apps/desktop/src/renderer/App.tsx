@@ -105,8 +105,7 @@ export function App() {
     kind: "runtime-default",
   });
 
-  // Main surface: the thread (default) or the bot editor sheet.
-  const [view, setView] = useState<"chat" | "bot-settings">("chat");
+  const [botSettingsOpen, setBotSettingsOpen] = useState(false);
   const [globalSettingsOpen, setGlobalSettingsOpen] = useState(false);
   const [pendingDeleteBotId, setPendingDeleteBotId] = useState<string | null>(null);
 
@@ -233,7 +232,7 @@ export function App() {
     setPendingUserInput(null);
     setThreadNotice(null);
     setStagedFiles([]);
-    setView("chat");
+    setBotSettingsOpen(false);
     if (contextBotId !== undefined) setSelectedId(contextBotId);
     void refreshMessages(id);
   };
@@ -746,7 +745,7 @@ export function App() {
         ...(avatarCustomized ? { avatar } : {}),
       });
       setSelectedId(bot.id);
-      setView("bot-settings");
+      setBotSettingsOpen(true);
       await refreshBots();
     } catch (e) {
       pushError(String(e));
@@ -763,7 +762,7 @@ export function App() {
         model: null,
       });
       setSelectedId(bot.id);
-      setView("bot-settings");
+      setBotSettingsOpen(true);
       await refreshBots();
     } catch (e) {
       pushError(String(e));
@@ -859,7 +858,7 @@ export function App() {
       );
       if (selectedId === botId) {
         setSelectedId(null);
-        setView("chat");
+        setBotSettingsOpen(false);
       }
       if (
         activeConversationId !== null &&
@@ -924,7 +923,7 @@ export function App() {
     if (botId !== UNASSIGNED_GROUP_ID) {
       setSelectedId(botId);
     }
-    setView("chat");
+    setBotSettingsOpen(false);
     setCollapsedBots((prev) => {
       const next = new Set(prev);
       if (next.has(botId)) {
@@ -1042,16 +1041,16 @@ export function App() {
         />
 
         {/* ------------------------------------------------------------- */}
-        {/* Workspace: header identity bar, thread or bot settings.        */}
+        {/* Workspace: header identity bar + chat; settings float above.   */}
         {/* ------------------------------------------------------------- */}
         <section
           className="chat-main"
           onDragOver={(e) => {
-            if (pendingUserInput !== null || view !== "chat") return;
+            if (pendingUserInput !== null || botSettingsOpen) return;
             e.preventDefault();
           }}
           onDrop={(e) => {
-            if (pendingUserInput !== null || view !== "chat") return;
+            if (pendingUserInput !== null || botSettingsOpen) return;
             e.preventDefault();
             const files = [...(e.dataTransfer?.files ?? [])];
             if (files.length > 0) addStagedFiles(files);
@@ -1063,121 +1062,123 @@ export function App() {
             threadBotIds={threadBotIds}
             extraBots={extraBots}
             participantsLabel={participantsLabel}
-            settingsOpen={view === "bot-settings"}
-            onToggleSettings={() =>
-              setView((v) => (v === "bot-settings" ? "chat" : "bot-settings"))
-            }
+            settingsOpen={botSettingsOpen}
+            onToggleSettings={() => setBotSettingsOpen((open) => !open)}
           />
 
-          {view === "bot-settings" ? (
-            <BotEditor
-              selected={selected}
-              name={name}
-              onNameChange={(value) => handleDraftStringChange("name", value)}
-              description={description}
-              onDescriptionChange={(value) => handleDraftStringChange("description", value)}
-              persona={persona}
-              onPersonaChange={(value) => handleDraftStringChange("persona", value)}
-              avatar={avatar}
-              onAvatarChange={handleAvatarChange}
-              onAvatarDialogClose={handleAvatarDialogClose}
-              modelSelection={botModelSelection}
-              onModelSelect={handleBotModelSelect}
-              defaultModelSelection={defaultModelSelection}
-              modelGroups={modelGroups}
-              onOpenGlobalSettings={() => setGlobalSettingsOpen(true)}
-              onArchive={handleArchive}
-              onCreate={handleCreate}
-              prompt={prompt}
-              onPromptChange={setPrompt}
-              onRun={handleRun}
-              runStatus={runStatus}
-              runResult={runResult}
-              schedules={schedules}
-              scheduleHistory={scheduleHistory}
-              hasConversation={(id) => conversations.some((c) => c.id === id)}
-              onCreateSchedule={() => void handleCreateSchedule()}
-              onToggleSchedule={(schedule) => void handleToggleSchedule(schedule)}
-              onShowScheduleHistory={(schedule) => void handleShowScheduleHistory(schedule)}
-              onDeleteSchedule={(schedule) => void handleDeleteSchedule(schedule)}
-              onOpenScheduleThread={(conversationId) => selectConversation(conversationId)}
-              schedulePrompt={schedulePrompt}
-              onSchedulePromptChange={setSchedulePrompt}
-              scheduleMinutes={scheduleMinutes}
-              onScheduleMinutesChange={setScheduleMinutes}
+          <MessageThread
+            messages={messages}
+            hasActiveConversation={activeConversation !== null}
+            bots={bots}
+            pendingReply={pendingReply && pendingUserInput === null}
+            typingLabel={typingLabel}
+            threadNotice={threadNotice}
+            emptyHintBotName={headerBot?.name ?? "this bot"}
+            endRef={threadEndRef}
+            onDownloadAttachment={handleDownloadAttachment}
+          />
+          {pendingUserInput !== null && (
+            <UserInputCard
+              form={pendingUserInput.form}
+              busy={userInputBusy}
+              onDismiss={() => {
+                if (!endpoint || userInputBusy) return;
+                const { runId, conversationId } = pendingUserInput;
+                setUserInputBusy(true);
+                void apiRequest(
+                  endpoint,
+                  `/api/v1/runs/${encodeURIComponent(runId)}/input/dismiss`,
+                  (c) => c.runs.dismissRunInput({ params: { id: runId } }),
+                )
+                  .then(() => {
+                    setPendingUserInput(null);
+                    setDraft("");
+                    setPendingReply(false);
+                    return refreshMessages(conversationId);
+                  })
+                  .catch((e) => pushError(String(e)))
+                  .finally(() => setUserInputBusy(false));
+              }}
+              onSubmit={replyPendingUserInput}
             />
-          ) : (
-            <>
-              <MessageThread
-                messages={messages}
-                hasActiveConversation={activeConversation !== null}
-                bots={bots}
-                pendingReply={pendingReply && pendingUserInput === null}
-                typingLabel={typingLabel}
-                threadNotice={threadNotice}
-                emptyHintBotName={headerBot?.name ?? "this bot"}
-                endRef={threadEndRef}
-                onDownloadAttachment={handleDownloadAttachment}
-              />
-              {pendingUserInput !== null && (
-                <UserInputCard
-                  form={pendingUserInput.form}
-                  busy={userInputBusy}
-                  onDismiss={() => {
-                    if (!endpoint || userInputBusy) return;
-                    const { runId, conversationId } = pendingUserInput;
-                    setUserInputBusy(true);
-                    void apiRequest(
-                      endpoint,
-                      `/api/v1/runs/${encodeURIComponent(runId)}/input/dismiss`,
-                      (c) => c.runs.dismissRunInput({ params: { id: runId } }),
-                    )
-                      .then(() => {
-                        setPendingUserInput(null);
-                        setDraft("");
-                        setPendingReply(false);
-                        return refreshMessages(conversationId);
-                      })
-                      .catch((e) => pushError(String(e)))
-                      .finally(() => setUserInputBusy(false));
-                  }}
-                  onSubmit={replyPendingUserInput}
-                />
-              )}
-              <Composer
-                draft={draft}
-                placeholder={
-                  pendingUserInput !== null && formAllowsComposerAnswer(pendingUserInput.form)
-                    ? "Type your own answer…"
-                    : composerPlaceholder
-                }
-                inputRef={composerInputRef}
-                mentionQuery={mentions.mentionQuery}
-                mentionSuggestions={mentions.mentionSuggestions}
-                mentionIndex={mentions.mentionIndex}
-                onSelectMention={mentions.selectMention}
-                onInputChange={mentions.handleInputChange}
-                onKeyDown={mentions.handleKeyDown}
-                onNewSession={() => void handleNewConversation()}
-                onSubmit={() => void handleSendMessage()}
-                inputDisabled={
-                  userInputBusy ||
-                  (pendingUserInput !== null && !formAllowsComposerAnswer(pendingUserInput.form))
-                }
-                sendDisabled={
-                  sendingMessage ||
-                  userInputBusy ||
-                  (pendingUserInput !== null && !formAllowsComposerAnswer(pendingUserInput.form))
-                }
-                stagedFiles={pendingUserInput !== null ? [] : stagedFiles}
-                onAddFiles={pendingUserInput !== null ? undefined : addStagedFiles}
-                onRemoveFile={removeStagedFile}
-                stagingLocked={sendingMessage}
-              />
-            </>
           )}
+          <Composer
+            draft={draft}
+            placeholder={
+              pendingUserInput !== null && formAllowsComposerAnswer(pendingUserInput.form)
+                ? "Type your own answer…"
+                : composerPlaceholder
+            }
+            inputRef={composerInputRef}
+            mentionQuery={mentions.mentionQuery}
+            mentionSuggestions={mentions.mentionSuggestions}
+            mentionIndex={mentions.mentionIndex}
+            onSelectMention={mentions.selectMention}
+            onInputChange={mentions.handleInputChange}
+            onKeyDown={mentions.handleKeyDown}
+            onNewSession={() => void handleNewConversation()}
+            onSubmit={() => void handleSendMessage()}
+            inputDisabled={
+              userInputBusy ||
+              (pendingUserInput !== null && !formAllowsComposerAnswer(pendingUserInput.form))
+            }
+            sendDisabled={
+              sendingMessage ||
+              userInputBusy ||
+              (pendingUserInput !== null && !formAllowsComposerAnswer(pendingUserInput.form))
+            }
+            stagedFiles={pendingUserInput !== null ? [] : stagedFiles}
+            onAddFiles={pendingUserInput !== null ? undefined : addStagedFiles}
+            onRemoveFile={removeStagedFile}
+            stagingLocked={sendingMessage}
+          />
         </section>
       </div>
+
+      <Dialog
+        open={botSettingsOpen}
+        title={selected ? `${selected.name} settings` : "New bot"}
+        size="lg"
+        showClose
+        onClose={() => setBotSettingsOpen(false)}
+      >
+        <BotEditor
+          selected={selected}
+          name={name}
+          onNameChange={(value) => handleDraftStringChange("name", value)}
+          description={description}
+          onDescriptionChange={(value) => handleDraftStringChange("description", value)}
+          persona={persona}
+          onPersonaChange={(value) => handleDraftStringChange("persona", value)}
+          avatar={avatar}
+          onAvatarChange={handleAvatarChange}
+          onAvatarDialogClose={handleAvatarDialogClose}
+          modelSelection={botModelSelection}
+          onModelSelect={handleBotModelSelect}
+          defaultModelSelection={defaultModelSelection}
+          modelGroups={modelGroups}
+          onOpenGlobalSettings={() => setGlobalSettingsOpen(true)}
+          onArchive={handleArchive}
+          onCreate={handleCreate}
+          prompt={prompt}
+          onPromptChange={setPrompt}
+          onRun={handleRun}
+          runStatus={runStatus}
+          runResult={runResult}
+          schedules={schedules}
+          scheduleHistory={scheduleHistory}
+          hasConversation={(id) => conversations.some((c) => c.id === id)}
+          onCreateSchedule={() => void handleCreateSchedule()}
+          onToggleSchedule={(schedule) => void handleToggleSchedule(schedule)}
+          onShowScheduleHistory={(schedule) => void handleShowScheduleHistory(schedule)}
+          onDeleteSchedule={(schedule) => void handleDeleteSchedule(schedule)}
+          onOpenScheduleThread={(conversationId) => selectConversation(conversationId)}
+          schedulePrompt={schedulePrompt}
+          onSchedulePromptChange={setSchedulePrompt}
+          scheduleMinutes={scheduleMinutes}
+          onScheduleMinutesChange={setScheduleMinutes}
+        />
+      </Dialog>
 
       <GlobalSettingsOverlay
         open={globalSettingsOpen}

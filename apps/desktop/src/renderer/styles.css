@@ -918,20 +918,10 @@ body,
 
 /* ------------------------------------------------------- bot settings UI */
 
-.settings-scroll {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 12px 44px 40px;
+.bot-editor {
   display: flex;
   flex-direction: column;
   gap: 1.1rem;
-  box-sizing: border-box;
-}
-
-.settings-scroll h2 {
-  margin: 0;
-  font-size: 30px;
 }
 
 .settings-field {
@@ -941,8 +931,9 @@ body,
 }
 
 .settings-field > span {
-  font-size: 30px;
-  font-weight: 700;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text);
   line-height: 1.2;
 }
 
@@ -1236,7 +1227,6 @@ body,
 }
 
 .dialog-panel {
-  width: min(420px, 100%);
   box-sizing: border-box;
   background: var(--sidebar-bg);
   border: 1px solid #2a2a2a;
@@ -1247,6 +1237,29 @@ body,
   gap: 1rem;
   box-shadow: 0 16px 48px rgba(0, 0, 0, 0.6);
   outline: none;
+}
+
+.dialog-panel-sm {
+  width: min(420px, 100%);
+}
+
+.dialog-panel-md {
+  width: min(640px, 100%);
+  max-height: calc(100vh - 48px);
+  overflow-y: auto;
+}
+
+.dialog-panel-lg {
+  width: min(720px, 100%);
+  max-height: calc(100vh - 48px);
+  overflow-y: auto;
+}
+
+.dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
 }
 
 .dialog-title {
@@ -1346,10 +1359,6 @@ body,
   box-shadow: 0 0 0 2px var(--sidebar-bg);
 }
 
-.dialog-panel:has(.avatar-edit) {
-  width: min(480px, 100%);
-}
-
 .pill-button-danger {
   background: #3a1c1c;
   color: var(--error);
@@ -1357,47 +1366,4 @@ body,
 
 .pill-button-danger:hover {
   background: #4a2222;
-}
-
-/* -------------------------------------------------------- global settings */
-
-.settings-overlay {
-  position: fixed;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.55);
-  display: flex;
-  align-items: flex-start;
-  justify-content: center;
-  padding: 96px 24px 24px;
-  z-index: 40;
-}
-
-.global-settings {
-  width: min(640px, 100%);
-  box-sizing: border-box;
-  background: var(--sidebar-bg);
-  border-radius: 24px;
-  padding: 28px;
-  display: flex;
-  flex-direction: column;
-  gap: 1.1rem;
-  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.6);
-}
-
-.overlay-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
-}
-
-.overlay-head h2 {
-  margin: 0;
-  font-size: 24px;
-}
-
-.global-settings .settings-field > span {
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--text);
 }

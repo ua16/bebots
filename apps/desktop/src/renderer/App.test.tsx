@@ -135,6 +135,9 @@ describe("App", () => {
     fireEvent.click(await screen.findByText("Bot One"));
     fireEvent.click(await screen.findByRole("button", { name: "Bot settings" }));
 
+    expect(screen.getByRole("dialog", { name: "Bot One settings" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "New session" })).toBeTruthy();
+
     const prompt = await screen.findByLabelText("Prompt");
     fireEvent.change(prompt, { target: { value: "do it" } });
     fireEvent.click(screen.getByText("Run"));
