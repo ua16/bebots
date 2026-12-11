@@ -99,7 +99,7 @@ export function Dialog({
             </button>
           ) : null}
         </div>
-        {children}
+        <div className="dialog-scroll">{children}</div>
       </section>
     </div>
   );

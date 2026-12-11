@@ -1237,6 +1237,7 @@ body,
   gap: 1rem;
   box-shadow: 0 16px 48px rgba(0, 0, 0, 0.6);
   outline: none;
+  overflow: hidden;
 }
 
 .dialog-panel-sm {
@@ -1246,20 +1247,30 @@ body,
 .dialog-panel-md {
   width: min(640px, 100%);
   max-height: calc(100vh - 48px);
-  overflow-y: auto;
 }
 
 .dialog-panel-lg {
   width: min(720px, 100%);
   max-height: calc(100vh - 48px);
-  overflow-y: auto;
 }
 
 .dialog-head {
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
+}
+
+.dialog-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  -webkit-overflow-scrolling: touch;
 }
 
 .dialog-title {
