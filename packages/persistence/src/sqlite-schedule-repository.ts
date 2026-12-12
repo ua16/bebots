@@ -20,6 +20,7 @@ interface ScheduleRow {
   bot_id: string;
   prompt: string;
   trigger: string;
+  schedule_condition: string | null;
   conversation_id: string | null;
   created_by: string | null;
   enabled: number;
@@ -38,6 +39,7 @@ interface OccurrenceRow {
   run_id: string | null;
   attempts: number;
   error: string | null;
+  exit_code: number | null;
   created_at: number;
   updated_at: number;
 }
@@ -61,6 +63,7 @@ function rowToSchedule(row: ScheduleRow): Schedule | null {
     prompt: row.prompt,
     trigger: decoded,
     enabled: row.enabled === 1,
+    scheduleCondition: row.schedule_condition ?? null,
     conversationId: row.conversation_id ?? null,
     createdBy: row.created_by,
     anchorAt: row.anchor_at,
@@ -80,6 +83,7 @@ function rowToOccurrence(row: OccurrenceRow): ScheduleOccurrence {
     runId: row.run_id ? row.run_id : undefined,
     attempts: row.attempts,
     error: row.error ?? null,
+    exitCode: row.exit_code ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   } as ScheduleOccurrence;
@@ -96,13 +100,14 @@ export class SqliteScheduleRepository implements ScheduleRepository {
     return Effect.try({
       try: () => {
         db.prepare(
-          `INSERT INTO schedules (id, bot_id, prompt, trigger, conversation_id, created_by, enabled, anchor_at, next_run_at, last_run_at, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO schedules (id, bot_id, prompt, trigger, schedule_condition, conversation_id, created_by, enabled, anchor_at, next_run_at, last_run_at, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         ).run(
           schedule.id,
           schedule.botId,
           schedule.prompt,
           JSON.stringify(schedule.trigger),
+          schedule.scheduleCondition ?? null,
           schedule.conversationId ?? null,
           schedule.createdBy ?? null,
           schedule.enabled ? 1 : 0,
@@ -191,12 +196,13 @@ export class SqliteScheduleRepository implements ScheduleRepository {
         try: () =>
           db
             .prepare(
-              `UPDATE schedules SET bot_id = ?, prompt = ?, trigger = ?, conversation_id = ?, created_by = ?, enabled = ?, anchor_at = ?, next_run_at = ?, last_run_at = ?, updated_at = ? WHERE id = ?`,
+              `UPDATE schedules SET bot_id = ?, prompt = ?, trigger = ?, schedule_condition = ?, conversation_id = ?, created_by = ?, enabled = ?, anchor_at = ?, next_run_at = ?, last_run_at = ?, updated_at = ? WHERE id = ?`,
             )
             .run(
               schedule.botId,
               schedule.prompt,
               JSON.stringify(schedule.trigger),
+              schedule.scheduleCondition ?? null,
               schedule.conversationId ?? null,
               schedule.createdBy ?? null,
               schedule.enabled ? 1 : 0,
@@ -237,8 +243,8 @@ export class SqliteScheduleRepository implements ScheduleRepository {
       yield* Effect.try({
         try: () => {
           db.prepare(
-            `INSERT OR IGNORE INTO schedule_occurrences (id, schedule_id, scheduled_for, status, run_id, attempts, error, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            `INSERT OR IGNORE INTO schedule_occurrences (id, schedule_id, scheduled_for, status, run_id, attempts, error, exit_code, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           ).run(
             occurrence.id,
             occurrence.scheduleId,
@@ -247,6 +253,7 @@ export class SqliteScheduleRepository implements ScheduleRepository {
             occurrence.runId ?? null,
             occurrence.attempts,
             occurrence.error ?? null,
+            occurrence.exitCode ?? null,
             occurrence.createdAt,
             occurrence.updatedAt,
           );
@@ -353,13 +360,14 @@ export class SqliteScheduleRepository implements ScheduleRepository {
         try: () =>
           db
             .prepare(
-              `UPDATE schedule_occurrences SET status = ?, run_id = ?, attempts = ?, error = ?, updated_at = ? WHERE id = ?`,
+              `UPDATE schedule_occurrences SET status = ?, run_id = ?, attempts = ?, error = ?, exit_code = ?, updated_at = ? WHERE id = ?`,
             )
             .run(
               occurrence.status,
               occurrence.runId ?? null,
               occurrence.attempts,
               occurrence.error ?? null,
+              occurrence.exitCode ?? null,
               occurrence.updatedAt,
               occurrence.id,
             ).changes,

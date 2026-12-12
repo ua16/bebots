@@ -291,6 +291,12 @@ function makeFixture(
       paths: readonly string[],
       dreamedAt: number,
     ) => Effect.Effect<unknown, unknown>;
+    runScheduleCondition?: (input: {
+      readonly command: string;
+      readonly cwd: string;
+      readonly timeoutMs?: number;
+    }) => Effect.Effect<{ exitCode: number | null; error: string | null }>;
+    workspace?: BotWorkspace;
   },
 ): Fixture {
   const store: ScheduleStore = {
@@ -310,9 +316,30 @@ function makeFixture(
       resolveDreamingPrompt: extras.resolveDreamingPrompt,
     }),
     ...(extras?.markDreamedMemory && { markDreamedMemory: extras.markDreamedMemory }),
+    ...(extras?.runScheduleCondition && {
+      runScheduleCondition: extras.runScheduleCondition,
+    }),
+    ...(extras?.workspace && { workspace: extras.workspace }),
   });
   runService.setScheduleResults(service);
   return { store, runRepo, service, runService, ...(threads && { threads }) };
+}
+
+function fakeWorkspace(): BotWorkspace {
+  return {
+    root: "/tmp/bots",
+    homePath: (id) => `/tmp/bots/${id}`,
+    ensureHome: (id) => Effect.succeed(`/tmp/bots/${id}`),
+    writePersona: () => Effect.void,
+    removeHome: () => Effect.void,
+    storeReceivedFile: () => Effect.succeed({ savedName: "file", size: 0 }),
+    readReceivedFile: () => Effect.succeed(null),
+    removeReceivedFile: () => Effect.succeed(false),
+    removeReceivedConversationDir: () => Effect.void,
+    copyHomeFileToSentFiles: () => Effect.succeed({ savedName: "file", size: 0 }),
+    readSentFile: () => Effect.succeed(null),
+    removeSentConversationDir: () => Effect.void,
+  } as BotWorkspace;
 }
 
 function makeSchedule(
@@ -809,5 +836,103 @@ describe("ScheduleService", () => {
     await tickAndSettle(fixture.service);
     expect(marked).toEqual([]);
     expect([...fixture.store.occurrences.values()][0]!.status).toBe("failed");
+  });
+
+  it("skips enqueue when scheduleCondition exits non-zero", async () => {
+    const now = 80_000_000;
+    let clockNow = now;
+    const calls: string[] = [];
+    const fixture = makeFixture(fakeRuntime(), { now: () => clockNow }, undefined, {
+      workspace: fakeWorkspace(),
+      runScheduleCondition: ({ command, cwd }) =>
+        Effect.sync(() => {
+          calls.push(`${command}@${cwd}`);
+          return { exitCode: 1, error: "exit 1" };
+        }),
+    });
+    fixture.store.schedules.set(
+      "s-cond-skip",
+      makeSchedule("s-cond-skip", { kind: "once", at: now + 1 }, now, {
+        scheduleCondition: "test -f ./ready",
+      }),
+    );
+    clockNow = now + 2;
+    await tickAndSettle(fixture.service);
+    expect(calls).toEqual(["test -f ./ready@/tmp/bots/bot-1"]);
+    expect(fixture.runRepo.runs.size).toBe(0);
+    const occ = [...fixture.store.occurrences.values()][0]!;
+    expect(occ.status).toBe("skipped");
+    expect(occ.exitCode).toBe(1);
+    expect(occ.error).toBe("exit 1");
+    expect(fixture.store.schedules.get("s-cond-skip")!.lastRunAt).toBe(clockNow);
+  });
+
+  it("enqueues when scheduleCondition exits 0", async () => {
+    const now = 90_000_000;
+    let clockNow = now;
+    const fixture = makeFixture(fakeRuntime(), { now: () => clockNow }, undefined, {
+      workspace: fakeWorkspace(),
+      runScheduleCondition: () => Effect.succeed({ exitCode: 0, error: null }),
+    });
+    fixture.store.schedules.set(
+      "s-cond-ok",
+      makeSchedule("s-cond-ok", { kind: "once", at: now + 1 }, now, {
+        scheduleCondition: "true",
+      }),
+    );
+    clockNow = now + 2;
+    await tickAndSettle(fixture.service);
+    expect(fixture.runRepo.runs.size).toBe(1);
+    const occ = [...fixture.store.occurrences.values()][0]!;
+    expect(["enqueued", "succeeded"]).toContain(occ.status);
+    expect(occ.status).not.toBe("skipped");
+  });
+
+  it("setScheduleCondition sets, clears, and trims empty to null", async () => {
+    const fixture = makeFixture(undefined, { now: () => 1_000_000 });
+    const created = await Effect.runPromise(
+      fixture.service.createSchedule({
+        botId: "bot-1",
+        prompt: "check",
+        trigger: { kind: "interval", everyMs: 60_000 },
+        scheduleCondition: "  pgrep foo  ",
+      }),
+    );
+    expect(created.scheduleCondition).toBe("pgrep foo");
+    const cleared = await Effect.runPromise(
+      fixture.service.setScheduleCondition(String(created.id), "   "),
+    );
+    expect(cleared.scheduleCondition).toBeNull();
+    const setAgain = await Effect.runPromise(
+      fixture.service.setScheduleCondition(String(created.id), "test -f x"),
+    );
+    expect(setAgain.scheduleCondition).toBe("test -f x");
+    const unchanged = await Effect.runPromise(
+      fixture.service.updateSchedule(String(created.id), { enabled: false }),
+    );
+    expect(unchanged.scheduleCondition).toBe("test -f x");
+  });
+
+  it("treats condition runner infra failure like a false condition", async () => {
+    const now = 100_000_000;
+    let clockNow = now;
+    const fixture = makeFixture(fakeRuntime(), { now: () => clockNow }, undefined, {
+      workspace: fakeWorkspace(),
+      runScheduleCondition: () =>
+        Effect.succeed({ exitCode: null, error: "timeout after 15000ms" }),
+    });
+    fixture.store.schedules.set(
+      "s-cond-timeout",
+      makeSchedule("s-cond-timeout", { kind: "once", at: now + 1 }, now, {
+        scheduleCondition: "sleep 999",
+      }),
+    );
+    clockNow = now + 2;
+    await tickAndSettle(fixture.service);
+    const occ = [...fixture.store.occurrences.values()][0]!;
+    expect(occ.status).toBe("skipped");
+    expect(occ.exitCode).toBeNull();
+    expect(occ.error).toContain("timeout");
+    expect(fixture.runRepo.runs.size).toBe(0);
   });
 });

@@ -449,10 +449,51 @@ function buildServer(deps: McpDeps): McpServer {
   );
 
   server.registerTool(
+    "set_schedule_condition",
+    {
+      description:
+        "Set or clear a host-shell precondition on any schedule. The command runs via /bin/sh -c in the target bot's home before each fire; exit 0 enqueues the run, any other outcome skips that occurrence. Pass an empty command to clear. Create the schedule with schedule_run first, then call this (fires between the two calls are ungated).",
+      inputSchema: {
+        schedule_id: z.string().describe("Schedule id (from schedule_run / list_schedules)"),
+        command: z
+          .string()
+          .describe("Shell command to evaluate; empty string clears the condition"),
+      },
+    },
+    async (args, extra) => {
+      const callerId = extra.authInfo?.clientId;
+      if (!callerId) {
+        return { content: [{ type: "text", text: "Missing caller identity" }], isError: true };
+      }
+      if (!scheduleService) {
+        return { content: [{ type: "text", text: "Scheduling is not available" }], isError: true };
+      }
+      try {
+        const schedule = await Effect.runPromise(
+          scheduleService.setScheduleCondition(args.schedule_id, args.command),
+        );
+        return {
+          content: [{ type: "text", text: JSON.stringify(scheduleToPayload(schedule)) }],
+        };
+      } catch (e) {
+        return {
+          content: [
+            {
+              type: "text",
+              text: `Failed to set schedule condition: ${e instanceof Error ? e.message : String(e)}`,
+            },
+          ],
+          isError: true,
+        };
+      }
+    },
+  );
+
+  server.registerTool(
     "list_schedules",
     {
       description:
-        "List bot runs you scheduled (schedule_run): trigger definition, target bot, enabled flag, and next run time.",
+        "List bot runs you scheduled (schedule_run): trigger definition, target bot, enabled flag, next run time, and scheduleCondition if set.",
       inputSchema: {},
     },
     async (_args, extra) => {
@@ -519,6 +560,7 @@ function scheduleToPayload(schedule: Schedule) {
     prompt: schedule.prompt,
     trigger: schedule.trigger,
     enabled: schedule.enabled,
+    scheduleCondition: schedule.scheduleCondition ?? null,
     conversationId: schedule.conversationId ? String(schedule.conversationId) : null,
     nextRunAt: schedule.nextRunAt ?? null,
     lastRunAt: schedule.lastRunAt ?? null,

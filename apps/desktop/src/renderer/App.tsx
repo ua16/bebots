@@ -131,6 +131,7 @@ export function App() {
   } | null>(null);
   const [schedulePrompt, setSchedulePrompt] = useState("");
   const [scheduleMinutes, setScheduleMinutes] = useState("60");
+  const [scheduleCondition, setScheduleCondition] = useState("");
   // Chat surface state: reply-run indicator, notices.
   const [pendingReply, setPendingReply] = useState(false);
   const [pendingUserInput, setPendingUserInput] = useState<PendingUserInput | null>(null);
@@ -808,10 +809,29 @@ export function App() {
             botId: selectedId,
             prompt: schedulePrompt,
             trigger: { kind: "interval", everyMs: Math.round(minutes * 60_000) },
+            ...(scheduleCondition.trim().length > 0 && {
+              scheduleCondition: scheduleCondition.trim(),
+            }),
           },
         }),
       );
       setSchedulePrompt("");
+      setScheduleCondition("");
+      await refreshSchedules();
+    } catch (e) {
+      pushError(String(e));
+    }
+  };
+
+  const handleSaveScheduleCondition = async (schedule: ApiSchedule, command: string) => {
+    if (!endpoint) return;
+    try {
+      await apiRequest(endpoint, `/api/v1/schedules/${encodeURIComponent(schedule.id)}`, (c) =>
+        c.schedules.updateSchedule({
+          params: { id: schedule.id },
+          payload: { scheduleCondition: command.trim().length === 0 ? null : command },
+        }),
+      );
       await refreshSchedules();
     } catch (e) {
       pushError(String(e));
@@ -1186,6 +1206,11 @@ export function App() {
           onSchedulePromptChange={setSchedulePrompt}
           scheduleMinutes={scheduleMinutes}
           onScheduleMinutesChange={setScheduleMinutes}
+          scheduleCondition={scheduleCondition}
+          onScheduleConditionChange={setScheduleCondition}
+          onSaveScheduleCondition={(schedule, command) =>
+            void handleSaveScheduleCondition(schedule, command)
+          }
         />
       </Dialog>
 

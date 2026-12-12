@@ -21,6 +21,7 @@ function makeSchedule(id: string, overrides?: Partial<Schedule>): Schedule {
     prompt: "Run the weekly digest",
     trigger: { kind: "cron", expression: "0 9 * * 1", timezone: "UTC" },
     enabled: true,
+    scheduleCondition: null,
     conversationId: null,
     createdBy: null,
     anchorAt: 1_000,
@@ -63,6 +64,39 @@ describe("SqliteScheduleRepository", () => {
     db2.close();
 
     db = await openDatabase(join(dir, "app.sqlite"));
+  });
+
+  it("round-trips scheduleCondition and occurrence exitCode", async () => {
+    const repo = createSqliteScheduleRepository(db);
+    await Effect.runPromise(
+      repo.create(makeSchedule("cond-1", { scheduleCondition: "test -f ./ready" })),
+    );
+    const found = await Effect.runPromise(repo.findById(asScheduleId("cond-1")));
+    expect(found?.scheduleCondition).toBe("test -f ./ready");
+    await Effect.runPromise(
+      repo.update({ ...found!, scheduleCondition: null, updatedAt: 2_000 } as Schedule),
+    );
+    expect(
+      (await Effect.runPromise(repo.findById(asScheduleId("cond-1"))))?.scheduleCondition,
+    ).toBeNull();
+
+    const occurrence = {
+      id: asScheduleOccurrenceId("occ-skip"),
+      scheduleId: asScheduleId("cond-1"),
+      scheduledFor: 2_000,
+      status: "skipped" as const,
+      runId: null,
+      attempts: 0,
+      error: "exit 1",
+      exitCode: 1,
+      createdAt: 1_000,
+      updatedAt: 1_000,
+    };
+    await Effect.runPromise(repo.createOccurrence(occurrence));
+    const listed = await Effect.runPromise(repo.listOccurrences(asScheduleId("cond-1")));
+    expect(listed[0]?.status).toBe("skipped");
+    expect(listed[0]?.exitCode).toBe(1);
+    expect(listed[0]?.error).toBe("exit 1");
   });
 
   it("finds due schedules only", async () => {

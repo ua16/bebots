@@ -46,9 +46,15 @@ export const SCHEDULE_OCCURRENCE_STATUSES = [
   "failed",
   "missed",
   "cancelled",
+  "skipped",
 ] as const;
 
 export type ScheduleOccurrenceStatus = (typeof SCHEDULE_OCCURRENCE_STATUSES)[number];
+
+/** Host-shell probe timeout when evaluating `scheduleCondition`. */
+export const SCHEDULE_CONDITION_TIMEOUT_MS = 15_000;
+/** Cap stored stderr / error text on skipped occurrences. */
+export const SCHEDULE_CONDITION_ERROR_MAX_CHARS = 200;
 
 export interface Schedule {
   readonly id: ScheduleId;
@@ -57,6 +63,11 @@ export interface Schedule {
   readonly prompt: string;
   readonly trigger: ScheduleTrigger;
   readonly enabled: boolean;
+  /**
+   * Optional host-shell command gated before enqueue. Exit 0 → run;
+   * anything else → occurrence `skipped`. Trimmed empty becomes null.
+   */
+  readonly scheduleCondition?: string | null;
   /** When present, the run resumes this conversation's stored session. */
   readonly conversationId?: ConversationId | null;
   /** Creator identity: a bot id (via MCP) or null/absent when user-created. */
@@ -79,8 +90,17 @@ export interface ScheduleOccurrence {
   readonly runId?: RunId | null;
   readonly attempts: number;
   readonly error?: string | null;
+  /** Shell exit code when status is `skipped`; null if the process never exited. */
+  readonly exitCode?: number | null;
   readonly createdAt: number;
   readonly updatedAt: number;
+}
+
+/** Trim and treat empty as absent. */
+export function normalizeScheduleCondition(value: string | null | undefined): string | null {
+  if (value === undefined || value === null) return null;
+  const trimmed = value.trim();
+  return trimmed.length === 0 ? null : trimmed;
 }
 
 /** Validate untrusted trigger input (HTTP body / MCP arguments). */
