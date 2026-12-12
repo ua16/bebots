@@ -602,7 +602,6 @@ export class ScheduleService implements ScheduleResultRecorder {
     const self = this;
     return Effect.gen(function* () {
       const workspace = self.workspace;
-      let cwd: string;
       if (!workspace) {
         yield* self.markOccurrenceSkipped(schedule, occurrence, {
           exitCode: null,
@@ -611,7 +610,7 @@ export class ScheduleService implements ScheduleResultRecorder {
         return true;
       }
       yield* workspace.ensureHome(schedule.botId).pipe(Effect.ignore);
-      cwd = workspace.homePath(schedule.botId);
+      const cwd = workspace.homePath(schedule.botId);
       const result = yield* self.runScheduleCondition({ command, cwd });
       if (scheduleConditionPassed(result)) return false;
       yield* self.markOccurrenceSkipped(schedule, occurrence, result);
