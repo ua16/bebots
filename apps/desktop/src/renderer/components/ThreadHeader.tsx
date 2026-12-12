@@ -8,17 +8,19 @@ interface ThreadHeaderProps {
   readonly threadBotIds: readonly string[];
   readonly extraBots: readonly BebotsBot[];
   readonly participantsLabel: string;
+  readonly settingsBot: BebotsBot | null;
   readonly settingsOpen: boolean;
   readonly onToggleSettings: () => void;
 }
 
-/** Thread identity bar shown across the chat and bot-settings views. */
+/** Thread identity bar; gear opens bot settings or global settings when none selected. */
 export function ThreadHeader({
   headerBot,
   headerTitle,
   threadBotIds,
   extraBots,
   participantsLabel,
+  settingsBot,
   settingsOpen,
   onToggleSettings,
 }: ThreadHeaderProps) {
@@ -43,8 +45,8 @@ export function ThreadHeader({
       <button
         type="button"
         className={"icon-pill-button" + (settingsOpen ? " toggled" : "")}
-        aria-label="Bot settings"
-        title={headerBot ? `${headerBot.name} settings` : "Bot settings"}
+        aria-label={settingsBot ? "Bot settings" : "Global settings"}
+        title={settingsBot ? `${settingsBot.name} settings` : "Global settings"}
         onClick={onToggleSettings}
       >
         <Settings size={21} strokeWidth={1.8} aria-hidden />

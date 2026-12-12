@@ -149,7 +149,7 @@ export function BotEditor({
   );
 
   return (
-    <section className="bot-editor settings-scroll">
+    <div className="bot-editor">
       <button type="button" className="pill-button" onClick={onOpenGlobalSettings}>
         Open Global Settings
       </button>
@@ -197,7 +197,6 @@ export function BotEditor({
         </>
       ) : (
         <>
-          <h2>New bot</h2>
           {avatarField}
           {identityFields}
           {modelField}
@@ -208,6 +207,6 @@ export function BotEditor({
           </div>
         </>
       )}
-    </section>
+    </div>
   );
 }
