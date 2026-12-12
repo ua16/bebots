@@ -46,6 +46,9 @@ interface BotEditorProps {
   readonly onSchedulePromptChange: (value: string) => void;
   readonly scheduleMinutes: string;
   readonly onScheduleMinutesChange: (value: string) => void;
+  readonly scheduleCondition: string;
+  readonly onScheduleConditionChange: (value: string) => void;
+  readonly onSaveScheduleCondition: (schedule: ApiSchedule, command: string) => void;
 }
 
 export function BotEditor({
@@ -83,6 +86,9 @@ export function BotEditor({
   onSchedulePromptChange,
   scheduleMinutes,
   onScheduleMinutesChange,
+  scheduleCondition,
+  onScheduleConditionChange,
+  onSaveScheduleCondition,
 }: BotEditorProps) {
   const [avatarDialogOpen, setAvatarDialogOpen] = useState(false);
 
@@ -180,10 +186,13 @@ export function BotEditor({
             onPromptChange={onSchedulePromptChange}
             minutes={scheduleMinutes}
             onMinutesChange={onScheduleMinutesChange}
+            condition={scheduleCondition}
+            onConditionChange={onScheduleConditionChange}
             onCreate={onCreateSchedule}
             onToggle={onToggleSchedule}
             onShowHistory={onShowScheduleHistory}
             onDelete={onDeleteSchedule}
+            onSaveCondition={onSaveScheduleCondition}
           />
         </>
       ) : (

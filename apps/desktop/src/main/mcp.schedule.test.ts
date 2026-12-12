@@ -20,6 +20,7 @@ type SchedulePayload = {
   prompt: string;
   trigger: ScheduleTriggerPayload;
   enabled: boolean;
+  scheduleCondition: string | null;
   nextRunAt: number | null;
 };
 
@@ -107,6 +108,7 @@ describe("MCP schedule tools (live app boot)", () => {
     expect(tools).toContain("schedule_run");
     expect(tools).toContain("list_schedules");
     expect(tools).toContain("cancel_schedule");
+    expect(tools).toContain("set_schedule_condition");
 
     // Schedule a recurring run for another bot through MCP.
     const scheduled = toolPayload<SchedulePayload>(
@@ -123,7 +125,34 @@ describe("MCP schedule tools (live app boot)", () => {
     expect(scheduled.botId).toBe(botB.id);
     expect(scheduled.trigger).toEqual({ kind: "interval", everyMs: 300_000 });
     expect(scheduled.enabled).toBe(true);
+    expect(scheduled.scheduleCondition).toBeNull();
     expect(scheduled.nextRunAt).toBeGreaterThan(Date.now());
+
+    const conditioned = toolPayload<SchedulePayload>(
+      await rpc(
+        "tools/call",
+        {
+          name: "set_schedule_condition",
+          arguments: { schedule_id: scheduled.scheduleId, command: "test -f ./ready" },
+        },
+        31,
+        botA.id,
+      ),
+    );
+    expect(conditioned.scheduleCondition).toBe("test -f ./ready");
+
+    const cleared = toolPayload<SchedulePayload>(
+      await rpc(
+        "tools/call",
+        {
+          name: "set_schedule_condition",
+          arguments: { schedule_id: scheduled.scheduleId, command: "" },
+        },
+        32,
+        botB.id,
+      ),
+    );
+    expect(cleared.scheduleCondition).toBeNull();
 
     // Schedule a one-shot run for the caller itself (default target).
     const once = toolPayload<SchedulePayload>(

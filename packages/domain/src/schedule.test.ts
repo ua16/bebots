@@ -2,9 +2,20 @@ import { describe, expect, it } from "vitest";
 import {
   MIN_INTERVAL_MS,
   nextScheduleFire,
+  normalizeScheduleCondition,
   parseCronFields,
   validateScheduleTrigger,
 } from "./schedule";
+
+describe("normalizeScheduleCondition", () => {
+  it("trims and maps empty to null", () => {
+    expect(normalizeScheduleCondition("  pgrep x  ")).toBe("pgrep x");
+    expect(normalizeScheduleCondition("")).toBeNull();
+    expect(normalizeScheduleCondition("   ")).toBeNull();
+    expect(normalizeScheduleCondition(null)).toBeNull();
+    expect(normalizeScheduleCondition(undefined)).toBeNull();
+  });
+});
 
 const U = (iso: string): number => Date.parse(iso);
 

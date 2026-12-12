@@ -11,6 +11,7 @@ export * from "./conversation-credential-store.js";
 export * from "./attachment-service.js";
 export * from "./task-service.js";
 export * from "./schedule-service.js";
+export * from "./schedule-condition.js";
 export * from "./activity-service.js";
 export * from "./live-events.js";
 export * from "./dreaming.js";

@@ -310,6 +310,30 @@ const MIGRATIONS: readonly Migration[] = [
         ON memory_origins (conversation_session_id);
     `,
   },
+  {
+    version: 20,
+    name: "schedule_condition",
+    run: (db) => {
+      const scheduleCols = db.prepare("PRAGMA table_info(schedules)").all() as unknown as {
+        name: string;
+      }[];
+      if (scheduleCols.length > 0) {
+        const names = new Set(scheduleCols.map((c) => c.name));
+        if (!names.has("schedule_condition")) {
+          db.exec("ALTER TABLE schedules ADD COLUMN schedule_condition TEXT;");
+        }
+      }
+      const occurrenceCols = db
+        .prepare("PRAGMA table_info(schedule_occurrences)")
+        .all() as unknown as { name: string }[];
+      if (occurrenceCols.length > 0) {
+        const names = new Set(occurrenceCols.map((c) => c.name));
+        if (!names.has("exit_code")) {
+          db.exec("ALTER TABLE schedule_occurrences ADD COLUMN exit_code INTEGER;");
+        }
+      }
+    },
+  },
 ];
 
 export function migrate(db: SqliteDatabase, now: () => number = () => Date.now()): void {

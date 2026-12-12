@@ -42,6 +42,8 @@ export interface ApiSchedule {
     | { kind: "once"; at: number }
     | { kind: "cron"; expression: string; timezone: string };
   readonly enabled: boolean;
+  /** Host-shell gate; exit 0 required before the scheduled run enqueues. */
+  readonly scheduleCondition?: string | null | undefined;
   /** The schedule's dedicated thread with the user (provisioned on first fire). */
   readonly conversationId?: string | null | undefined;
   readonly nextRunAt?: number | null | undefined;
@@ -57,6 +59,7 @@ export interface ApiScheduleOccurrence {
   readonly runId?: string | null | undefined;
   readonly attempts: number;
   readonly error?: string | null | undefined;
+  readonly exitCode?: number | null | undefined;
 }
 
 export interface ApiModel {

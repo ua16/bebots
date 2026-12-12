@@ -7,6 +7,7 @@ import {
   asScheduleId,
   asScheduleOccurrenceId,
   nextScheduleFire,
+  normalizeScheduleCondition,
   ScheduleTriggerSchema,
 } from "@bebots/domain";
 import type {
@@ -21,6 +22,7 @@ import type {
 import type {
   ActivityRepository,
   BotRepository,
+  BotWorkspace,
   Clock,
   IdGenerator,
   ScheduleRepository,
@@ -34,6 +36,11 @@ import {
   isDreamingSchedulePrompt,
   memoryPathsFromDreamingPrompt,
 } from "./dreaming.js";
+import {
+  defaultScheduleConditionRunner,
+  scheduleConditionPassed,
+  type ScheduleConditionRunner,
+} from "./schedule-condition.js";
 
 /** Occurrences older than this are skipped as missed, not back-filled (PLAN §9). */
 export const MISSED_RUN_HISTORY_WINDOW_MS = 2 * 24 * 60 * 60 * 1000;
@@ -68,6 +75,8 @@ export interface CreateScheduleInput {
   /** Untrusted trigger definition; validated against the domain rules. */
   readonly trigger: unknown;
   readonly enabled?: boolean;
+  /** Optional host-shell gate; trimmed empty becomes null. */
+  readonly scheduleCondition?: string | null;
   readonly conversationId?: string | null;
   /** Creator identity (bot id via MCP) or absent/`null` for user-created. */
   readonly createdBy?: string | null;
@@ -77,6 +86,10 @@ export interface UpdateScheduleInput {
   readonly prompt?: string;
   readonly trigger?: unknown;
   readonly enabled?: boolean;
+  /**
+   * Omit to leave unchanged; `null` or empty string clears the condition.
+   */
+  readonly scheduleCondition?: string | null;
 }
 
 export interface ScheduleTickSummary {
@@ -110,6 +123,14 @@ export interface ScheduleServiceDeps {
     botId: string,
     storedPrompt: string,
   ) => Effect.Effect<string, unknown>;
+  /**
+   * Bot home paths for condition cwd. Required when schedules use
+   * `scheduleCondition`; absent means conditions cannot be evaluated and
+   * due slots with a condition are skipped as infra failures.
+   */
+  readonly workspace?: BotWorkspace;
+  /** Override host-shell condition evaluation (tests). */
+  readonly runScheduleCondition?: ScheduleConditionRunner;
   /**
    * Stamp Memory origins as dreamed after a Dreaming run succeeds.
    * Paths are taken from the expanded run prompt.
@@ -177,6 +198,8 @@ export class ScheduleService implements ScheduleResultRecorder {
   private readonly runService: RunService;
   private readonly activity: ActivityRepository | undefined;
   private readonly threads: ScheduleConversationStore | undefined;
+  private readonly workspace: BotWorkspace | undefined;
+  private readonly runScheduleCondition: ScheduleConditionRunner;
   private readonly clock: Clock;
   private readonly ids: IdGenerator;
   private readonly showSchedulingLogs: boolean;
@@ -196,6 +219,8 @@ export class ScheduleService implements ScheduleResultRecorder {
     this.botRepo = deps.botRepo;
     this.runService = deps.runService;
     this.activity = deps.activity;
+    this.workspace = deps.workspace;
+    this.runScheduleCondition = deps.runScheduleCondition ?? defaultScheduleConditionRunner;
     this.threads = deps.threads;
     this.clock = deps.clock ?? { now: () => Date.now() };
     this.ids = deps.ids ?? { generate: () => crypto.randomUUID() };
@@ -285,6 +310,7 @@ export class ScheduleService implements ScheduleResultRecorder {
         prompt,
         trigger,
         enabled,
+        scheduleCondition: normalizeScheduleCondition(input.scheduleCondition),
         conversationId: input.conversationId ?? null,
         createdBy,
         anchorAt: anchor,
@@ -339,15 +365,31 @@ export class ScheduleService implements ScheduleResultRecorder {
       // Recomputing on enablement/trigger change keeps nextRunAt in the future
       // (and route through the missed-run policy on the next tick).
       const nextRunAt = enabled ? nextScheduleFire(trigger, now, schedule.anchorAt) : null;
+      const scheduleCondition =
+        patch.scheduleCondition !== undefined
+          ? normalizeScheduleCondition(patch.scheduleCondition)
+          : (schedule.scheduleCondition ?? null);
       return yield* scheduleRepo.update({
         ...schedule,
         prompt: patch.prompt !== undefined ? patch.prompt : schedule.prompt,
         trigger,
         enabled,
+        scheduleCondition,
         nextRunAt,
         updatedAt: now,
       } as Schedule);
     }) as Effect.Effect<Schedule, NotFoundError | ValidationError | RepositoryError | ServiceError>;
+  }
+
+  /**
+   * Set or clear the host-shell gate on a schedule. Empty/`null` clears.
+   * Used by MCP `set_schedule_condition` and can be used by HTTP clients.
+   */
+  setScheduleCondition(
+    id: string,
+    command: string | null,
+  ): Effect.Effect<Schedule, NotFoundError | ValidationError | RepositoryError | ServiceError> {
+    return this.updateSchedule(id, { scheduleCondition: command });
   }
 
   getSchedule(id: string): Effect.Effect<Schedule | null, RepositoryError> {
@@ -484,6 +526,7 @@ export class ScheduleService implements ScheduleResultRecorder {
             runId: null,
             attempts: 0,
             error: null,
+            exitCode: null,
             createdAt: now,
             updatedAt: now,
           } as ScheduleOccurrence);
@@ -547,12 +590,75 @@ export class ScheduleService implements ScheduleResultRecorder {
     return { times, nextRunAt: t, missed: skippedBacklog + missedOverCap, skippedBacklog };
   }
 
+  /**
+   * Run the schedule's host-shell gate. Returns true when the occurrence was
+   * marked skipped (do not enqueue). False means exit 0 — proceed to enqueue.
+   */
+  private evaluateConditionGate(
+    schedule: Schedule,
+    occurrence: ScheduleOccurrence,
+    command: string,
+  ): Effect.Effect<boolean, unknown> {
+    const self = this;
+    return Effect.gen(function* () {
+      const workspace = self.workspace;
+      let cwd: string;
+      if (!workspace) {
+        yield* self.markOccurrenceSkipped(schedule, occurrence, {
+          exitCode: null,
+          error: "schedule condition: bot workspace unavailable",
+        });
+        return true;
+      }
+      yield* workspace.ensureHome(schedule.botId).pipe(Effect.ignore);
+      cwd = workspace.homePath(schedule.botId);
+      const result = yield* self.runScheduleCondition({ command, cwd });
+      if (scheduleConditionPassed(result)) return false;
+      yield* self.markOccurrenceSkipped(schedule, occurrence, result);
+      return true;
+    });
+  }
+
+  private markOccurrenceSkipped(
+    schedule: Schedule,
+    occurrence: ScheduleOccurrence,
+    result: { readonly exitCode: number | null; readonly error: string | null },
+  ): Effect.Effect<void, unknown> {
+    const self = this;
+    return Effect.gen(function* () {
+      const now = self.clock.now();
+      yield* self.scheduleRepo.updateOccurrence({
+        ...occurrence,
+        status: "skipped",
+        exitCode: result.exitCode,
+        error: result.error,
+        updatedAt: now,
+      });
+      if (self.showSchedulingLogs) {
+        console.log(
+          `[schedule] skipped: schedule=${String(schedule.id)} scheduledFor=${new Date(occurrence.scheduledFor).toISOString()} exitCode=${result.exitCode} error=${result.error ?? ""}`,
+        );
+      }
+      yield* self.recordActivity("schedule.skipped", "schedule", String(schedule.id), {
+        scheduleId: String(schedule.id),
+        scheduledFor: occurrence.scheduledFor,
+        exitCode: result.exitCode,
+        error: result.error,
+      });
+    });
+  }
+
   private attemptEnqueue(
     schedule: Schedule,
     occurrence: ScheduleOccurrence,
-  ): Effect.Effect<"enqueued" | "failed" | "retrying", unknown> {
+  ): Effect.Effect<"enqueued" | "failed" | "retrying" | "skipped", unknown> {
     const self = this;
     return Effect.gen(function* () {
+      const condition = normalizeScheduleCondition(schedule.scheduleCondition);
+      if (condition !== null) {
+        const skipped = yield* self.evaluateConditionGate(schedule, occurrence, condition);
+        if (skipped) return "skipped";
+      }
       // A scheduled run is a conversation between the bot and the user:
       // resolve (or provision) the schedule's thread before starting the run.
       const conversationId = yield* self.resolveScheduleConversation(schedule);
