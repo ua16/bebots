@@ -13,10 +13,13 @@ interface SchedulePanelProps {
   readonly onShowHistory: (schedule: ApiSchedule) => void;
   readonly onDelete: (schedule: ApiSchedule) => void;
   readonly onOpenThread: (conversationId: string) => void;
+  readonly onSaveCondition: (schedule: ApiSchedule, command: string) => void;
   readonly prompt: string;
   readonly onPromptChange: (value: string) => void;
   readonly minutes: string;
   readonly onMinutesChange: (value: string) => void;
+  readonly condition: string;
+  readonly onConditionChange: (value: string) => void;
 }
 
 /** Schedules for the selected bot: list with controls, occurrence history, and a create form. */
@@ -29,10 +32,13 @@ export function SchedulePanel({
   onPromptChange,
   minutes,
   onMinutesChange,
+  condition,
+  onConditionChange,
   onCreate,
   onToggle,
   onShowHistory,
   onDelete,
+  onSaveCondition,
 }: SchedulePanelProps) {
   return (
     <div className="schedule-panel">
@@ -51,7 +57,25 @@ export function SchedulePanel({
                   ? `next: ${new Date(schedule.nextRunAt).toLocaleString()}`
                   : "no upcoming fire"
                 : "paused"}
+              {schedule.scheduleCondition
+                ? ` · if: ${schedule.scheduleCondition.slice(0, 40)}`
+                : ""}
             </div>
+            <label className="schedule-condition-edit">
+              Condition (shell, exit 0 to run)
+              <div className="schedule-condition-row">
+                <input
+                  defaultValue={schedule.scheduleCondition ?? ""}
+                  key={`${schedule.id}:${schedule.scheduleCondition ?? ""}`}
+                  placeholder="optional: test -f ./ready"
+                  onBlur={(e) => {
+                    const next = e.target.value;
+                    const prev = schedule.scheduleCondition ?? "";
+                    if (next !== prev) onSaveCondition(schedule, next);
+                  }}
+                />
+              </div>
+            </label>
             <div className="schedule-actions">
               <button type="button" onClick={() => onToggle(schedule)}>
                 {schedule.enabled ? "Pause" : "Enable"}
@@ -74,6 +98,9 @@ export function SchedulePanel({
                 {history.occurrences.map((occ) => (
                   <li key={occ.id}>
                     <code>{occ.status}</code> {new Date(occ.scheduledFor).toLocaleString()}
+                    {occ.exitCode !== undefined && occ.exitCode !== null
+                      ? ` exit=${occ.exitCode}`
+                      : ""}
                     {occ.error ? ` — ${occ.error.slice(0, 80)}` : ""}
                   </li>
                 ))}
@@ -97,6 +124,14 @@ export function SchedulePanel({
             value={minutes}
             inputMode="numeric"
             onChange={(e) => onMinutesChange(e.target.value)}
+          />
+        </label>
+        <label>
+          Condition (optional shell)
+          <input
+            value={condition}
+            placeholder="exit 0 to run, e.g. test -f ./ready"
+            onChange={(e) => onConditionChange(e.target.value)}
           />
         </label>
         <button type="button" className="pill-button" onClick={onCreate}>

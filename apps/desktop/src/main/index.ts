@@ -370,6 +370,7 @@ async function setupBotService(): Promise<void> {
     scheduleRepo,
     botRepo: repo,
     runService,
+    workspace,
     // A scheduled run is a conversation between the bot and the user:
     // schedules without an explicit conversation get their own dedicated
     // thread with the human; the bot's result is posted there as a reply.

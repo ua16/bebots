@@ -523,6 +523,9 @@ export const makeRoutes = (deps: ApiDeps) => {
                 prompt: body.prompt ?? "",
                 trigger: trigger.value,
                 ...(body.enabled !== undefined && { enabled: body.enabled }),
+                ...(body.scheduleCondition !== undefined && {
+                  scheduleCondition: body.scheduleCondition,
+                }),
                 ...(body.conversationId !== undefined && { conversationId: body.conversationId }),
                 ...(body.createdBy !== undefined && { createdBy: body.createdBy }),
               })
@@ -551,6 +554,9 @@ export const makeRoutes = (deps: ApiDeps) => {
                 ...(body.prompt !== undefined && { prompt: body.prompt }),
                 ...(validatedTrigger !== undefined && { trigger: validatedTrigger }),
                 ...(body.enabled !== undefined && { enabled: body.enabled }),
+                ...(body.scheduleCondition !== undefined && {
+                  scheduleCondition: body.scheduleCondition,
+                }),
               })
               .pipe(Effect.mapError(mapError));
             return schedule;
