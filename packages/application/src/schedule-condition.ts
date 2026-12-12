@@ -1,9 +1,6 @@
 import { spawn } from "node:child_process";
 import { Effect } from "effect";
-import {
-  SCHEDULE_CONDITION_ERROR_MAX_CHARS,
-  SCHEDULE_CONDITION_TIMEOUT_MS,
-} from "@bebots/domain";
+import { SCHEDULE_CONDITION_ERROR_MAX_CHARS, SCHEDULE_CONDITION_TIMEOUT_MS } from "@bebots/domain";
 
 export interface ScheduleConditionEvalResult {
   readonly exitCode: number | null;
@@ -88,11 +85,7 @@ function runShellCondition(input: {
       finish({
         exitCode,
         error: truncateError(
-          errText.length > 0
-            ? errText
-            : exitCode === null
-              ? "no exit code"
-              : `exit ${exitCode}`,
+          errText.length > 0 ? errText : exitCode === null ? "no exit code" : `exit ${exitCode}`,
         ),
       });
     });
