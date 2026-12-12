@@ -457,7 +457,7 @@ describe("App", () => {
 
   it("persists a customized avatar after creating a bot from the sidebar", async () => {
     const nextAvatar = { face: "face-2", color: 4, shape: "squircle" as const };
-    let stored = {
+    let stored: typeof bot & { model?: { providerID: string; id: string } | null } = {
       ...bot,
       id: "generated-bot-id",
       name: "New bot",
