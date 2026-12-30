@@ -65,6 +65,27 @@ declare global {
 
 const NEW_BOT_FORM_AVATAR: BotAvatar = { face: "face-0", color: 0, shape: "circle" };
 
+/** The editable fields of a bot, as sent to the server. */
+interface BotDraft {
+  readonly name: string;
+  readonly description: string;
+  readonly persona: string;
+  readonly avatar: BotAvatar;
+  readonly botModelSelection: ModelSelection;
+}
+
+function draftsMatch(a: BotDraft, b: BotDraft): boolean {
+  return (
+    a.name === b.name &&
+    a.description === b.description &&
+    a.persona === b.persona &&
+    a.avatar.face === b.avatar.face &&
+    a.avatar.color === b.avatar.color &&
+    a.avatar.shape === b.avatar.shape &&
+    JSON.stringify(a.botModelSelection) === JSON.stringify(b.botModelSelection)
+  );
+}
+
 export function App() {
   const [platform, setPlatform] = useState<string>("unknown");
   const [endpoint, setEndpoint] = useState<ApiEndpoint | null>(null);
@@ -83,6 +104,12 @@ export function App() {
     botModelSelection: { kind: "app-default" } as ModelSelection,
   });
   const botPersistTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // An edit that has not reached the server yet. Holds the bot it belongs to so
+  // a late flush still saves the right bot even if the selection moved on.
+  const pendingEditRef = useRef<{
+    readonly botId: string;
+    readonly draft: BotDraft;
+  } | null>(null);
   const syncedBotIdRef = useRef<string | null>(null);
   const [toasts, setToasts] = useState<readonly ToastItem[]>([]);
   const pushError = useCallback((message: string) => {
@@ -233,7 +260,7 @@ export function App() {
     setPendingUserInput(null);
     setThreadNotice(null);
     setStagedFiles([]);
-    setBotSettingsOpen(false);
+    closeBotSettings();
     if (contextBotId !== undefined) setSelectedId(contextBotId);
     void refreshMessages(id);
   };
@@ -647,39 +674,115 @@ export function App() {
     [models],
   );
 
-  const persistBot = useCallback(async () => {
-    if (!api || !selectedId) return;
-    const draft = draftRef.current;
-    try {
-      const updated = await api.update(selectedId, {
-        name: draft.name,
-        description: draft.description,
-        persona: draft.persona,
-        model: selectionToApiModel(draft.botModelSelection),
-        avatar: draft.avatar,
-      });
-      setBots((prev) =>
-        prev.map((b) => (b.id === updated.id ? { ...updated, homePath: b.homePath } : b)),
-      );
-    } catch (e) {
-      pushError(String(e));
+  const persistBotEdit = useCallback(
+    async (botId: string, draft: BotDraft) => {
+      if (!api) return;
+      try {
+        const updated = await api.update(botId, {
+          name: draft.name,
+          description: draft.description,
+          persona: draft.persona,
+          model: selectionToApiModel(draft.botModelSelection),
+          avatar: draft.avatar,
+        });
+        const pending = pendingEditRef.current;
+        if (pending && pending.botId === botId && draftsMatch(pending.draft, draft)) {
+          pendingEditRef.current = null;
+        }
+        setBots((prev) =>
+          prev.map((b) => (b.id === updated.id ? { ...updated, homePath: b.homePath } : b)),
+        );
+      } catch (e) {
+        pushError(String(e));
+      }
+    },
+    [api, pushError],
+  );
+
+  const cancelScheduledPersistBot = useCallback(() => {
+    if (botPersistTimerRef.current) {
+      clearTimeout(botPersistTimerRef.current);
+      botPersistTimerRef.current = null;
     }
-  }, [api, selectedId, pushError]);
+  }, []);
+
+  /**
+   * Persist a pending edit right away. Closing the settings dialog must not
+   * silently drop a change still waiting out the autosave debounce.
+   */
+  const flushBotPersist = useCallback(async () => {
+    cancelScheduledPersistBot();
+    const pending = pendingEditRef.current;
+    if (!pending) return;
+    await persistBotEdit(pending.botId, pending.draft);
+  }, [cancelScheduledPersistBot, persistBotEdit]);
 
   const schedulePersistBot = useCallback(() => {
     if (!selectedId) return;
-    if (botPersistTimerRef.current) clearTimeout(botPersistTimerRef.current);
+    pendingEditRef.current = { botId: selectedId, draft: { ...draftRef.current } };
+    cancelScheduledPersistBot();
     botPersistTimerRef.current = setTimeout(() => {
       botPersistTimerRef.current = null;
-      void persistBot();
-    }, 400);
-  }, [selectedId, persistBot]);
+      void flushBotPersist();
+    }, 2000);
+  }, [selectedId, cancelScheduledPersistBot, flushBotPersist]);
+
+  /** Save the current draft immediately, cancelling any queued autosave. */
+  const commitBotDraft = useCallback(() => {
+    if (!selectedId) return;
+    const draft = { ...draftRef.current };
+    pendingEditRef.current = { botId: selectedId, draft };
+    cancelScheduledPersistBot();
+    void persistBotEdit(selectedId, draft);
+  }, [selectedId, cancelScheduledPersistBot, persistBotEdit]);
+
+  /** Drop a queued edit without saving it (the bot is going away). */
+  const discardBotEdit = useCallback(() => {
+    cancelScheduledPersistBot();
+    pendingEditRef.current = null;
+  }, [cancelScheduledPersistBot]);
+
+  /**
+   * Close the bot settings dialog, saving any edit that is still waiting on
+   * the autosave debounce so closing never discards typed input.
+   */
+  const closeBotSettings = useCallback(() => {
+    setBotSettingsOpen(false);
+    void flushBotPersist();
+  }, [flushBotPersist]);
 
   useEffect(() => {
     return () => {
       if (botPersistTimerRef.current) clearTimeout(botPersistTimerRef.current);
     };
   }, []);
+
+  // Quitting the app must not drop an edit that is still waiting on the
+  // autosave debounce. The browser drops in-flight fetches on unload, so the
+  // last save goes out with keepalive instead.
+  useEffect(() => {
+    const flushOnUnload = () => {
+      const pending = pendingEditRef.current;
+      if (!pending || endpoint === null) return;
+      void fetch(`${endpoint.url}/api/v1/bots/${encodeURIComponent(pending.botId)}`, {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${endpoint.token}`,
+        },
+        body: JSON.stringify({
+          name: pending.draft.name,
+          description: pending.draft.description,
+          persona: pending.draft.persona,
+          model: selectionToApiModel(pending.draft.botModelSelection),
+          avatar: pending.draft.avatar,
+        }),
+        keepalive: true,
+      });
+    };
+    window.addEventListener("pagehide", flushOnUnload);
+    return () => window.removeEventListener("pagehide", flushOnUnload);
+  }, [endpoint]);
 
   const handleDraftStringChange = useCallback(
     (field: "name" | "description" | "persona", value: string) => {
@@ -699,26 +802,16 @@ export function App() {
   }, []);
 
   const handleAvatarDialogClose = useCallback(() => {
-    if (!selectedId) return;
-    if (botPersistTimerRef.current) {
-      clearTimeout(botPersistTimerRef.current);
-      botPersistTimerRef.current = null;
-    }
-    void persistBot();
-  }, [selectedId, persistBot]);
+    commitBotDraft();
+  }, [commitBotDraft]);
 
   const handleBotModelSelect = useCallback(
     (selection: ModelSelection) => {
       setBotModelSelection(selection);
       draftRef.current = { ...draftRef.current, botModelSelection: selection };
-      if (!selectedId) return;
-      if (botPersistTimerRef.current) {
-        clearTimeout(botPersistTimerRef.current);
-        botPersistTimerRef.current = null;
-      }
-      void persistBot();
+      commitBotDraft();
     },
-    [selectedId, persistBot],
+    [commitBotDraft],
   );
 
   const saveAppSettings = async () => {
@@ -738,6 +831,9 @@ export function App() {
   const handleCreate = async () => {
     if (!api) return;
     try {
+      // The selection is about to move to the new bot, so save any edit still
+      // waiting on the autosave debounce for the bot being left behind.
+      await flushBotPersist();
       const bot = await api.create({
         name: name || "New bot",
         description,
@@ -756,6 +852,9 @@ export function App() {
   const handleCreateBot = async () => {
     if (!api) return;
     try {
+      // The selection is about to move to the new bot, so save any edit still
+      // waiting on the autosave debounce for the bot being left behind.
+      await flushBotPersist();
       const bot = await api.create({
         name: "New bot",
         description: "",
@@ -773,6 +872,8 @@ export function App() {
   const handleArchive = async () => {
     if (!api || !selectedId) return;
     try {
+      // The bot is about to be archived, so a queued edit is moot.
+      discardBotEdit();
       await api.archive(selectedId);
       setSelectedId(null);
       await refreshBots();
@@ -879,6 +980,7 @@ export function App() {
       if (selectedId === botId) {
         setSelectedId(null);
         setBotSettingsOpen(false);
+        discardBotEdit();
       }
       if (
         activeConversationId !== null &&
@@ -940,10 +1042,10 @@ export function App() {
     // Selecting the synthetic "other sessions" group must not masquerade as a
     // bot: it has no bot record, so selecting it would feed a fake id into
     // run/schedule lookups and the bot-settings form.
+    closeBotSettings();
     if (botId !== UNASSIGNED_GROUP_ID) {
       setSelectedId(botId);
     }
-    setBotSettingsOpen(false);
     setCollapsedBots((prev) => {
       const next = new Set(prev);
       if (next.has(botId)) {
@@ -1086,12 +1188,16 @@ export function App() {
             settingsOpen={botSettingsOpen || globalSettingsOpen}
             onToggleSettings={() => {
               if (!selected) {
-                setBotSettingsOpen(false);
+                closeBotSettings();
                 setGlobalSettingsOpen((open) => !open);
                 return;
               }
               setGlobalSettingsOpen(false);
-              setBotSettingsOpen((open) => !open);
+              if (botSettingsOpen) {
+                closeBotSettings();
+              } else {
+                setBotSettingsOpen(true);
+              }
             }}
           />
 
@@ -1169,7 +1275,7 @@ export function App() {
         title={selected ? `${selected.name} settings` : "New bot"}
         size="lg"
         showClose
-        onClose={() => setBotSettingsOpen(false)}
+        onClose={closeBotSettings}
       >
         <BotEditor
           selected={selected}
