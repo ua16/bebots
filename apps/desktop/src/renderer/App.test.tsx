@@ -392,7 +392,7 @@ describe("App", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Bot settings" }));
     fireEvent.change(await screen.findByLabelText("Name"), { target: { value: "Autosaved" } });
 
-    await vi.advanceTimersByTimeAsync(500);
+    await vi.advanceTimersByTimeAsync(2500);
     await vi.waitFor(() => {
       expect(api.bots.update).toHaveBeenCalledWith(
         "b1",
@@ -407,6 +407,79 @@ describe("App", () => {
     fireEvent.click(await screen.findByText("Autosaved"));
     fireEvent.click(await screen.findByRole("button", { name: "Bot settings" }));
     expect(((await screen.findByLabelText("Name")) as HTMLInputElement).value).toBe("Autosaved");
+  });
+
+  it("keeps the edited field focused while typing in bot settings", async () => {
+    installApi();
+    render(<App />);
+
+    fireEvent.click(await screen.findByText("Bot One"));
+    fireEvent.click(await screen.findByRole("button", { name: "Bot settings" }));
+    const name = (await screen.findByLabelText("Name")) as HTMLInputElement;
+
+    name.focus();
+    fireEvent.change(name, { target: { value: "Renamed" } });
+    expect(document.activeElement).toBe(name);
+  });
+
+  it("saves a pending edit when the settings dialog is closed", async () => {
+    const api = installApi();
+    render(<App />);
+
+    fireEvent.click(await screen.findByText("Bot One"));
+    fireEvent.click(await screen.findByRole("button", { name: "Bot settings" }));
+    fireEvent.change(await screen.findByLabelText("Name"), { target: { value: "Closed early" } });
+
+    // Close before the autosave debounce elapses.
+    fireEvent.click(screen.getByRole("button", { name: /Close .* settings/ }));
+
+    await vi.waitFor(() => {
+      expect(api.bots.update).toHaveBeenCalledWith(
+        "b1",
+        expect.objectContaining({ name: "Closed early" }),
+      );
+    });
+  });
+
+  it("does not write to the server when the settings dialog closes without edits", async () => {
+    const api = installApi();
+    render(<App />);
+
+    fireEvent.click(await screen.findByText("Bot One"));
+    fireEvent.click(await screen.findByRole("button", { name: "Bot settings" }));
+    await screen.findByLabelText("Name");
+    fireEvent.click(screen.getByRole("button", { name: /Close .* settings/ }));
+
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(api.bots.update).not.toHaveBeenCalled();
+  });
+
+  it("saves a pending edit for the bot being left when the selection moves on", async () => {
+    const second = { ...bot, id: "b2", name: "Bot Two" };
+    const api = installApi({
+      bots: {
+        list: vi.fn(async () => [bot, second]),
+        get: vi.fn(async () => bot),
+        create: vi.fn(async () => bot),
+        update: vi.fn(async () => bot),
+        archive: vi.fn(async () => bot),
+      },
+    });
+    render(<App />);
+
+    fireEvent.click(await screen.findByText("Bot One"));
+    fireEvent.click(await screen.findByRole("button", { name: "Bot settings" }));
+    fireEvent.change(await screen.findByLabelText("Name"), { target: { value: "Renamed" } });
+
+    // Switching bots must not strand the edit on the bot being left behind.
+    fireEvent.click(await screen.findByText("Bot Two"));
+
+    await vi.waitFor(() => {
+      expect(api.bots.update).toHaveBeenCalledWith(
+        "b1",
+        expect.objectContaining({ name: "Renamed" }),
+      );
+    });
   });
 
   it("omits avatar on create so the server can default from the real bot id", async () => {

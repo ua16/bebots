@@ -41,6 +41,8 @@ export function Dialog({
   const titleId = useId();
   const dialogId = useId();
   const panelRef = useRef<HTMLElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   useEffect(() => {
     if (!open) return;
@@ -49,7 +51,7 @@ export function Dialog({
       if (e.key !== "Escape") return;
       if (!isTopmost(dialogId)) return;
       e.stopPropagation();
-      onClose();
+      onCloseRef.current();
     };
     window.addEventListener("keydown", key, true);
     const previouslyFocused = document.activeElement;
@@ -59,7 +61,7 @@ export function Dialog({
       popDialog(dialogId);
       if (previouslyFocused instanceof HTMLElement) previouslyFocused.focus();
     };
-  }, [open, onClose, dialogId]);
+  }, [open, dialogId]);
 
   if (!open) return null;
 
